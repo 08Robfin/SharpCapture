@@ -1,0 +1,136 @@
+// Temporary process-local adapter for the stock CaptureCmd synchronous API.
+// No firmware modification, secure capture, callback bypass, or policy changes.
+#include <dlfcn.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <time.h>
+#include <errno.h>
+#include <string.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaFormat.h>
+#include <arm_neon.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <linux/dma-buf.h>
+static int source_dma_fd=-1;
+static bool source_mapped=false;
+static const char* heap_path(const char* p){if(getenv("SHARP_CACHED") && !strcmp(p,"/dev/dma_heap/mtk_dip_capture_uncached")){fprintf(stderr,"SharpLoop using cached DIP GPU heap\n");return "/dev/dma_heap/mtk_dip_gpu";}return p;}
+extern "C" int open(const char*p,int flags,...){int mode=0;if(flags&O_CREAT){va_list a;va_start(a,flags);mode=va_arg(a,int);va_end(a);}auto real=(int(*)(const char*,int,...))dlsym(RTLD_NEXT,"open");return real(heap_path(p),flags,mode);}
+extern "C" int __open_2(const char*p,int flags){auto real=(int(*)(const char*,int))dlsym(RTLD_NEXT,"__open_2");return real(heap_path(p),flags);}
+extern "C" void* mmap(void*addr,size_t len,int prot,int flags,int fd,off_t off){auto real=(void*(*)(void*,size_t,int,int,int,off_t))dlsym(RTLD_NEXT,"mmap");void*r=real(addr,len,prot,flags,fd,off);if(getenv("SHARP_CACHED")&&!source_mapped&&getenv("SHARP_WIDTH")){size_t needed=atoi(getenv("SHARP_WIDTH"))*atoi(getenv("SHARP_HEIGHT"))*3/2;if(len>=needed&&len<needed+65536&&r!=MAP_FAILED){source_dma_fd=fd;source_mapped=true;fprintf(stderr,"SharpLoop source map fd=%d len=%u address=%p\n",fd,unsigned(len),r);}}return r;}
+static void sync_source(bool end){if(getenv("SHARP_CACHED") && source_dma_fd>=0){dma_buf_sync sync{};sync.flags=DMA_BUF_SYNC_READ|(end?DMA_BUF_SYNC_END:DMA_BUF_SYNC_START);if(ioctl(source_dma_fd,DMA_BUF_IOCTL_SYNC,&sync))fprintf(stderr,"SharpLoop sync failed errno=%d\n",errno);}}
+static void copy_neon(void* d,const void* s,size_t n){ auto dst=(uint8_t*)d;auto src=(const uint8_t*)s;while(n>=64){uint8x16_t a=vld1q_u8(src),b=vld1q_u8(src+16),c=vld1q_u8(src+32),e=vld1q_u8(src+48);vst1q_u8(dst,a);vst1q_u8(dst+16,b);vst1q_u8(dst+32,c);vst1q_u8(dst+48,e);dst+=64;src+=64;n-=64;}if(n)memcpy(dst,src,n);}
+struct Status { void* p; ~Status() {} };
+using CaptureFn=Status(*)(void*,int,int*);
+static CaptureFn original;
+using SetFn=Status(*)(void*,int,const void*,int*);
+static SetFn original_set;
+static const void* saved_info;
+extern "C" Status set_info(void*,int,const void*,int*) asm("_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture14setCaptureInfoEiRKNS3_11CaptureInfoEPNS3_13CaptureReturnE");
+extern "C" Status set_info(void* obj,int id,const void* info,int* result){
+ if(!original_set)original_set=(SetFn)dlsym(RTLD_NEXT,"_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture14setCaptureInfoEiRKNS3_11CaptureInfoEPNS3_13CaptureReturnE");
+ saved_info=info; return original_set(obj,id,info,result);
+}
+static void* capture_object;
+static int capture_id;
+static const void* plane_y;
+static size_t bytes_y;
+static bool streaming;
+extern "C" Status capture_once(void*,int,int*) asm("_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture11captureOnceEiPNS3_13CaptureReturnE");
+extern "C" Status capture_once(void* obj,int id,int* result){
+    if(!original) original=(CaptureFn)dlsym(RTLD_NEXT,"_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture11captureOnceEiPNS3_13CaptureReturnE");
+    capture_object=obj;capture_id=id;
+    Status s=original(obj,id,result);
+    fprintf(stderr,"SharpLoop capture id=%x result=%d status=%p\n",id,*result,s.p);
+    return s;
+}
+static bool fullwrite(int fd,const void* p,size_t n){
+    auto writefn=(ssize_t(*)(int,const void*,size_t))dlsym(RTLD_NEXT,"write");
+    const char* b=(const char*)p;
+    while(n){ssize_t r=writefn(fd,b,n);if(r<0&&errno==EINTR)continue;if(r<=0)return false;b+=r;n-=r;}return true;
+}
+extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
+    auto real=(ssize_t(*)(int,const void*,size_t,size_t))dlsym(RTLD_NEXT,"__write_chk");
+    bool initial_read=!streaming && n>=20000;
+    if(initial_read)sync_source(false);
+    ssize_t r=real(fd,b,n,cap);
+    if(initial_read)sync_source(true);
+    if(!capture_object||streaming||n<20000)return r;
+    fprintf(stderr,"SharpLoop raw plane=%p bytes=%u fd=%d\n",b,(unsigned)n,fd);
+    if(!plane_y){plane_y=b;bytes_y=n;return r;}
+    if(n*2!=bytes_y){fprintf(stderr,"SharpLoop unexpected plane size; refusing loop\n");return r;}
+    streaming=true;
+    int frames=getenv("SHARP_FRAMES")?atoi(getenv("SHARP_FRAMES")):1;
+    int out=getenv("SHARP_STREAM_FD")?atoi(getenv("SHARP_STREAM_FD")):3;
+    auto del=(void(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_delete");
+    auto okay=(bool(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_isOk");
+    AMediaCodec* codec=nullptr;
+    int encoded=0;
+    if(getenv("SHARP_CODEC")){
+        int w=atoi(getenv("SHARP_WIDTH")),h=atoi(getenv("SHARP_HEIGHT"));
+        codec=AMediaCodec_createCodecByName("c2.mtk.avc.encoder");
+        if(!codec){fprintf(stderr,"SharpLoop encoder unavailable\n");return r;}
+        AMediaFormat* f=AMediaFormat_new();
+        AMediaFormat_setString(f,"mime","video/avc");
+        AMediaFormat_setInt32(f,"width",w);AMediaFormat_setInt32(f,"height",h);
+        AMediaFormat_setInt32(f,"bitrate",8000000);AMediaFormat_setInt32(f,"frame-rate",getenv("SHARP_FPS")?atoi(getenv("SHARP_FPS")):30);
+        AMediaFormat_setInt32(f,"i-frame-interval",1);AMediaFormat_setInt32(f,"color-format",21);
+        AMediaFormat_setInt32(f,"profile",1);AMediaFormat_setInt32(f,"max-bframes",0);AMediaFormat_setInt32(f,"bitrate-mode",2);AMediaFormat_setInt32(f,"operating-rate",60);AMediaFormat_setInt32(f,"low-latency",1);AMediaFormat_setInt32(f,"priority",0);AMediaFormat_setInt32(f,"latency",0);
+        int ret=AMediaCodec_configure(codec,f,nullptr,nullptr,AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
+        fprintf(stderr,"SharpLoop configure encoder=%d %s\n",ret,AMediaFormat_toString(f));
+        AMediaFormat_delete(f);
+        if(ret!=AMEDIA_OK){AMediaCodec_delete(codec);return r;}
+        ret=AMediaCodec_start(codec);fprintf(stderr,"SharpLoop start encoder=%d\n",ret);
+        if(ret!=AMEDIA_OK){AMediaCodec_delete(codec);return r;}
+        f=AMediaCodec_getInputFormat(codec);fprintf(stderr,"SharpLoop input format %s\n",AMediaFormat_toString(f));AMediaFormat_delete(f);
+    }
+    auto drain=[&](int64_t wait)->bool{
+        if(!codec)return true;
+        while(true){
+            AMediaCodecBufferInfo bi{};ssize_t index=AMediaCodec_dequeueOutputBuffer(codec,&bi,wait);wait=0;
+            if(index==AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED){AMediaFormat* f=AMediaCodec_getOutputFormat(codec);fprintf(stderr,"SharpLoop output format %s\n",AMediaFormat_toString(f));AMediaFormat_delete(f);continue;}
+            if(index<0)return true;
+            size_t capacity=0;uint8_t* data=AMediaCodec_getOutputBuffer(codec,index,&capacity);
+            bool ok=true;
+            if(bi.size>0){if(bi.offset<0 || size_t(bi.offset)+size_t(bi.size)>capacity)ok=false;else ok=fullwrite(out,data+bi.offset,bi.size);if(!(bi.flags&AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG))encoded++;}
+            AMediaCodec_releaseOutputBuffer(codec,index,false);
+            if(!ok)return false;
+            if(bi.flags&AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)return false;
+        }
+    };
+    auto now=[](){timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return double(t.tv_sec)+t.tv_nsec*1e-9;}; double captime=0,inputtime=0,copytime=0,maptime=0,queuetime=0,draintime=0;
+    struct timespec start,end;clock_gettime(CLOCK_MONOTONIC,&start);int done=0;
+    for(int i=0;i<frames;i++){
+        double tick=now(); if(i){int result=-1; if(original_set && saved_info){Status c=original_set(capture_object,capture_id,saved_info,&result);bool ok=okay(c.p);del(c.p);if(!ok||result){fprintf(stderr,"SharpLoop configure failed %d\n",result);break;}} Status s=original(capture_object,capture_id,&result);bool ok=okay(s.p);del(s.p);s.p=nullptr;if(!ok||result){fprintf(stderr,"SharpLoop capture failed %d\n",result);break;}}
+        captime+=now()-tick;sync_source(false);
+        if(codec){
+            tick=now(); ssize_t index=AMediaCodec_dequeueInputBuffer(codec,1000000);
+            if(index<0){fprintf(stderr,"SharpLoop no encoder input %d\n",int(index));break;}
+            inputtime+=now()-tick; tick=now();
+            size_t capacity=0;uint8_t* data=AMediaCodec_getInputBuffer(codec,index,&capacity);
+            maptime+=now()-tick;tick=now();
+            if(capacity<bytes_y+n){fprintf(stderr,"SharpLoop short encoder input capacity=%u\n",unsigned(capacity));break;}
+            copy_neon(data,plane_y,bytes_y);copy_neon(data+bytes_y,b,n);
+            copytime+=now()-tick;tick=now();
+            int code=AMediaCodec_queueInputBuffer(codec,index,0,bytes_y+n,int64_t((now()-start.tv_sec-start.tv_nsec*1e-9)*1000000),0);
+            queuetime+=now()-tick;tick=now();
+            if(code!=AMEDIA_OK||!drain(0)){fprintf(stderr,"SharpLoop queue failed %d\n",code);break;}
+        }else if(!fullwrite(out,plane_y,bytes_y)||!fullwrite(out,b,n))break;
+        sync_source(true);draintime+=now()-tick;done++;
+    }
+    if(codec){
+        ssize_t index=AMediaCodec_dequeueInputBuffer(codec,1000000);
+        if(index>=0)AMediaCodec_queueInputBuffer(codec,index,0,0,int64_t((now()-start.tv_sec-start.tv_nsec*1e-9)*1000000),AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+        for(int tries=0;tries<20;tries++)if(!drain(100000))break;
+        AMediaCodec_stop(codec);AMediaCodec_delete(codec);fprintf(stderr,"SharpLoop encoded frames=%d\n",encoded);
+    }
+    clock_gettime(CLOCK_MONOTONIC,&end);
+    double elapsed=end.tv_sec-start.tv_sec+(end.tv_nsec-start.tv_nsec)*1e-9;
+    fprintf(stderr,"SharpLoop time capture=%.3f input=%.3f map=%.3f copy=%.3f queue=%.3f drain=%.3f\n",captime,inputtime,maptime,copytime,queuetime,draintime);
+    fprintf(stderr,"SharpLoop frames=%d seconds=%.3f fps=%.3f\n",done,elapsed,done/elapsed);
+    return r;
+}

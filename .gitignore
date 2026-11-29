@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+bin/
+build/
+dist/
+*.spec
+*.log
+assets/libsharp_loop.so
+assets/sharp_audio
+THIRD_PARTY/
+settings.json
+.DS_Store
