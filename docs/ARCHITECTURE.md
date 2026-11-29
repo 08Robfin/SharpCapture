@@ -46,11 +46,11 @@ This is an ABI-sensitive, experimental heap substitution, not a guarantee for ot
 
 ## Why a 29 fps preview still stuttered
 
-A 12-second direct MJPEG measurement delivered344frames, but had29intervals above100ms; maximum gap was178ms. An `<img>` MJPEG viewer displayed those bursts immediately. The new canvas viewer prebuffers seven decoded frames, measures incoming rate and gently adjusts presentation pace with queue depth. The user confirmed smooth playback after this change. A zero queue-underrun count does not establish perfect frame uniqueness, exact cadence or end-to-end latency.
+A 12-second direct MJPEG measurement delivered344frames, but had29intervals above100ms; maximum gap was178ms. An `<img>` MJPEG viewer displayed those bursts immediately. The new canvas viewer prebuffers seven decoded frames, measures incoming rate and gently adjusts presentation pace with queue depth. Playback was smooth in the subsequent live test. A zero queue-underrun count does not establish perfect frame uniqueness, exact cadence or end-to-end latency.
 
 ## Audio investigation
 
-Scrcpy playback/output capture and echo reference initially returned digital zeros. The direct digital loopback also returned zeros during earlier sources. A later installed-game menu produced nonzero data. Because Android showed an input privacy indicator, recording was stopped; a separate five-second sample was made only after the user requested it, and the user explicitly identified it as game audio.
+Scrcpy playback/output capture and echo reference initially returned digital zeros. The direct digital loopback also returned zeros during earlier sources. A later installed-game menu produced nonzero data. Because Android showed an input privacy indicator, recording was stopped; a separate five-second sample was made only after an explicit request to record it, and listening confirmed it was game audio.
 
 The test TV labels device4 `LoopBack In` and device2 `Built-In Mic`. AAudio opens device4 at48kHz with ten PCM16 channels, then checks the actual device again after starting. Channels0/1 carried the confirmed game stereo; channels2–9 were zero during this sample. No microphone fallback is allowed. Existing eARC/HomePod playback remained active. The exact reason earlier digital tests returned zero is not established; do not assume that all HDMI audio formats or sources work.
 
@@ -62,4 +62,4 @@ On this TV: physical HDMI1 ->HW2, HDMI2 ->HW3, HDMI3 ->HW4, HDMI4 ->HW5. The app
 
 Whole-TV capture was visually verified on the Xbox and on Android settings/input overlays within a live session. Source transitions can change audio availability. No protected-content capture,60fps capture,liveWindows test or universal-TV compatibility is claimed.
 
-Alternative apps were researched. MediaProjection-based Hyperion Android Reborn captured Android UI but black HDMI on this TV; it did not provide the working vendor path. Xbox Remote Play would not cover the user’s other HDMI inputs or all required games. The custom adapter is therefore the project’s primary capture path.
+Alternative apps were researched. MediaProjection-based Hyperion Android Reborn captured Android UI but black HDMI on this TV; it did not provide the working vendor path. Xbox Remote Play would not cover other HDMI inputs or all required games. The custom adapter is therefore the project’s primary capture path.

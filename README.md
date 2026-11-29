@@ -1,85 +1,110 @@
 # SharpCapture
 
-**Capture a Google TV over your network on a Mac or Windows PC.** View the whole TV, including its menus and overlays, or choose HDMI 1–4. Video and game audio travel over the TV’s paired ADB connection. No capture card, root, firmware patch, APK, or cloud streaming subscription is required.
+Capture your Google TV over the network. View the entire TV screen or an HDMI input on your Mac or Windows PC, with video and audio in a simple local interface.
 
-## Status
+**Experimental.** The current capture backend was built for a Sharp Google TV with a MediaTek MT5896 / MT9676 chipset running Android 14. It has not been tested on other TVs. Support for more Google TV models is welcome.
 
-SharpCapture is a Google TV capture project. Its current experimental backend was developed specifically for one **Sharp 4K Google TV, MediaTek MT5896 / MT9676, Android 14, 32-bit ARM vendor capture libraries**. **It has not been tested on any other TV model.** Google TV does not provide a universal HDMI-capture API; other TVs may need a different backend. Pull requests, compatibility reports and backend contributions are welcome. Mac playback was tested with an Xbox on HDMI 3. Windows packages are built and smoke-tested in CI; live Windows-to-TV testing has not been performed.
+## Features
 
-Verified on the test TV:
+- **Whole TV capture** — includes the active input, TV menus and overlays.
+- **HDMI selection** — capture HDMI 1–4 directly, with optional TV input switching.
+- **Game audio** — listen on your computer while the TV’s existing audio output keeps playing, including eARC/HomePods on the tested setup.
+- **Buffered playback** — smooths uneven frame delivery, with volume and audio sync controls.
+- **Built-in setup** — pair a computer with the TV and save its connection details from the interface.
+- **Local operation** — no account, cloud relay, capture card, root or TV app required.
 
-- Whole TV at 1280×720, about **28–29 frames received per second**, including Android settings and input overlays.
-- Direct HDMI 3 capture at about the same rate.
-- Buffered playback resolved the observed bursty delivery in the user’s test.
-- The user confirmed real game sound from digital loopback, while **eARC → Apple TV → HomePods** continued playing normally.
-- Audio sync is adjustable; a 500 ms initial delay worked in the user’s test.
+## Downloads
 
-The interface keeps 60 fps disabled until it is verified. **60 distinct captured frames per second have not been demonstrated.** 1080p is experimental. Protected content may remain black; this project does not bypass content protection.
+Get the latest preview from **[Releases](https://github.com/08Robfin/SharpCapture/releases)**.
 
-## Download and open
+| Platform | File |
+| --- | --- |
+| macOS · Apple Silicon | `SharpCapture-mac-arm64.zip` |
+| macOS · Intel | `SharpCapture-mac-intel.zip` |
+| Windows · 64-bit | `SharpCapture-windows-x64.zip` |
 
-Download the ZIP for your computer from [Releases](../../releases):
+Extract the ZIP, then open **SharpCapture.app** on Mac or **SharpCapture.exe** on Windows. Keep the extracted Windows folder together. The app opens its interface in your browser at `http://127.0.0.1:8766`.
 
-| Computer | Download |
-|---|---|
-| Apple Silicon Mac | `SharpCapture-mac-arm64.zip` |
-| Intel Mac | `SharpCapture-mac-intel.zip` |
-| Windows 64-bit | `SharpCapture-windows-x64.zip` |
+Python, ADB and FFmpeg are included in packaged downloads. Preview builds are unsigned and macOS builds are not notarized. Windows builds receive automated smoke tests; live capture has currently been tested only from macOS.
 
-Extract the complete ZIP. On Mac, open `SharpCapture.app`; on Windows, open `SharpCapture.exe` inside the extracted folder. The app opens its local interface at `http://127.0.0.1:8766/`. Python, ADB and FFmpeg are bundled; you do not install them separately for a packaged download. Keep the whole Windows folder together.
+## Connect your TV
 
-Builds are unsigned and not notarized. Your OS may require its normal approval flow for downloaded software. Do not disable system security protections. Before a tagged release is available, the same ZIPs appear under the latest successful **Actions → Build desktop apps** run.
+### First-time setup
 
-## First connection
+1. Connect the TV and computer to the same network.
+2. Enable **Developer options** on the TV: open its system information page and select **Android TV OS build** seven times. Then enable **Wireless debugging** in Developer options.
+3. Open SharpCapture and expand **TV connection & setup**.
+4. On the TV, select **Pair device with pairing code**. Enter that dialog’s address and six-digit code in SharpCapture, then click **Pair TV**.
+5. Close the TV’s pairing dialog. Enter the address from the main **Wireless debugging** page in SharpCapture’s connection field.
 
-1. Put the computer and TV on the same trusted LAN. Keep the TV on.
-2. On the TV, enable Developer options by selecting its Android TV OS build number seven times, then enable **Wireless debugging**. Menu names vary with firmware.
-3. In SharpCapture, open **TV connection & setup**.
-4. For a new computer, choose **Pair device with pairing code** on the TV. Enter that dialog’s **pairing address/port** and six-digit code in SharpCapture and click **Pair TV**.
-5. Leave the pairing dialog. Enter the separate **wireless-debugging connection address/port** in the connection field. Pairing and connection ports are different and can change after a TV restart.
-6. Choose **Whole TV screen**, 720p, 30 fps and click **Start capture**.
-7. Click **Enable game audio**. Adjust volume and sync delay as needed. TV speaker/HomePod playback is retained.
+> The pairing port and connection port are different. Use the pairing dialog’s port only for pairing. The TV may change these ports after a restart.
 
-Each computer pairs separately. The app does not enable wireless debugging remotely, grant itself permissions, change the TV’s sound route or enable autostart. The TV may display its Android input privacy indicator during digital loopback recording.
+### Start capturing
 
-## Source and playback controls
+Choose **Whole TV screen**, **720p** and **30 fps**, then click **Start capture**. Click **Enable game audio** to listen. Adjust the sync delay if needed.
 
-**Whole TV screen** follows what the TV displays, including Android menus and the active HDMI input. **HDMI 1–4** captures a port directly, excluding Android overlays. Click **Apply changes** after choosing a different source, quality or frame rate. With **Show selected HDMI on TV** checked, choosing an HDMI port also changes the TV’s displayed input. Input switching uses the tested MediaTek mapping and may need adaptation on other models.
+For another input, select an HDMI port and click **Apply changes**. **Show selected HDMI on TV** also switches the TV’s displayed input. Whole TV mode follows whichever screen is currently visible on the TV.
 
-**Enable game audio** starts a single digital loopback listener. It selects device 4, verifies it again after starting, reads 48 kHz ten-channel PCM, and uses the first two channels confirmed as stereo game sound on the test TV. This numeric mapping is firmware-specific. Microphone device 2 is not requested. Other models require independent audio validation before use.
+Each computer must pair once. After that, open SharpCapture on that computer and start capture. Nothing needs to be launched manually on the TV; it only needs to be on, reachable and available over Wireless debugging. Press **Stop** to end capture. Closing the browser tab alone leaves the desktop host running.
 
-The preview buffers seven frames and adjusts presentation pacing to the observed incoming rate. That adds latency to absorb packet/encoder bursts. This is intended for viewing and sharing; use the TV for responsive gameplay. The FPS indicator measures arrival rate, not the number configured in an encoder setting. “Interruptions” counts an empty playback queue, not every repeated frame or subtle motion irregularity.
+## Compatibility
 
-Only one app instance and audio listener should run at a time. Stop capture before closing the application. Closing only the browser tab does not stop the desktop host; closing the host stops its capture process. A source run shows a terminal window. Windows packaged builds also retain a console window for closing the host and diagnostics.
+| Component | Tested configuration |
+| --- | --- |
+| TV | Sharp 4K Google TV, MT5896 / MT9676, Android 14 |
+| Vendor libraries | 32-bit ARM MediaTek capture interface |
+| Video source | Xbox on HDMI 3; TV menus and overlays |
+| TV audio output | eARC → Apple TV → HomePods |
+| Capture host | Apple Silicon Mac |
 
-## Run from source
+Google TV does not expose a standard HDMI capture API. SharpCapture currently uses a MediaTek-specific backend, so installing it on another Google TV does **not** guarantee capture will work. Other models may need different capture, audio and input mappings.
 
-Requires Python 3.9+, Android platform-tools (`adb`) and FFmpeg on PATH. Obtain platform-tools from [Google](https://developer.android.com/tools/releases/platform-tools) and FFmpeg from an official/vendor-supported distribution. No Python runtime dependencies are needed for source execution.
+### Performance
+
+**720p at approximately 28–29 fps** is the verified starting point. Whole TV can slow down while TV menus are active. Recent whole-TV 1080p tests reached approximately 24–29 fps, but 1080p remains experimental.
+
+**1080p60 has not been achieved.** The normal interface keeps 60 fps disabled until there is a verified capture path. A 60 Hz input signal does not guarantee 60 captured frames per second.
+
+The preview uses a short playback buffer, so it has additional latency. Play on the TV and use SharpCapture for viewing or sharing. Protected content may be black; content protection is not bypassed.
+
+## Troubleshooting
+
+**Cannot connect:** check the TV’s current Wireless debugging address and connection port. If necessary, open a fresh pairing-code dialog and pair again.
+
+**Picture stops:** the app attempts up to three restarts while capture is active. Pressing Stop cancels recovery. Try 720p30 and check that another capture program is not running.
+
+**No audio:** test content that actually plays sound. The current audio mapping is specific to the tested TV. Android may show its input privacy indicator during digital loopback capture.
+
+**Wrong HDMI input:** the tested TV maps HDMI 1–4 to Android hardware IDs HW2–HW5. Other models may differ. Turn off automatic input switching if the mapping is wrong.
+
+Logs and saved connection settings are stored in:
+
+- macOS: `~/Library/Application Support/SharpCapture/`
+- Windows: `%LOCALAPPDATA%/SharpCapture/`
+
+## Development
+
+Source execution needs Python 3.9+, [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) and [FFmpeg](https://ffmpeg.org/) on PATH. No Python packages are needed at runtime.
 
 ```sh
 python tools/restore_assets.py
 python app.py
 ```
 
-On macOS the command may be `python3`. On Windows it may be `py`. See [build instructions](docs/BUILDING.md) for self-contained packages, and [architecture and investigation](docs/ARCHITECTURE.md) for the full capture path and how the working configuration was found.
+Use `python3` on Mac or `py` on Windows if that is how Python is installed.
 
-## Compatibility and troubleshooting
-
-- A black HDMI frame from scrcpy/MediaProjection does not necessarily mean the TV’s vendor capture path is unavailable. This project uses a different interface.
-- “Unauthorized” or “offline”: check the current connection port and pair the computer again through the TV dialog.
-- No picture: keep unprotected content visible and use the tested device family. Check logs under `~/Library/Application Support/SharpCapture` on Mac or `%LOCALAPPDATA%/SharpCapture` on Windows.
-- No sound: the source may be silent or the model’s loopback routing may differ. An Xbox dashboard alone is not a reliable sound test. Do not substitute microphone recording for game sound.
-- Whole TV follows Android screens too; sound may change or become silent when the TV leaves HDMI playback.
-- HDMI input hardware IDs are not physical port numbers. On the test TV physical HDMI 3 is `HW4`; physical HDMI 2 / Apple TV is `HW3`.
-- The 60 fps encoder request remains available only in the development engine. The desktop interface uses stable 30 fps.
-- There is no support yet for phones/tablets as capture hosts. Mac and Windows are the supported desktop targets; other TV hardware and Linux hosting remain unverified.
+- [Build standalone Mac and Windows apps](docs/BUILDING.md)
+- [Capture architecture and technical investigation](docs/ARCHITECTURE.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## Contributing
 
-Pull requests are welcome. Please include your TV brand/model, Android version, SoC, vendor ABI and whether video/audio were tested. Preserve the non-secure capture boundary, verify digital audio routing, and avoid hard-coding a new model’s details into every backend. See [CONTRIBUTING.md](CONTRIBUTING.md).
+**Pull requests are welcome.** Additional TV backends, compatibility reports, Windows capture testing, lower latency and frame-rate improvements are especially useful. Include the TV model, Android version, chipset and what you tested when reporting compatibility.
 
-## Privacy, licensing and boundaries
+## Privacy and license
 
-The interface listens on loopback only. Capture uses paired encrypted ADB. Settings contain the TV connection address and playback choices; pairing codes are passed through stdin and not saved. No account, analytics, external streaming service or telemetry is used. GitHub builds download build dependencies. A supported TV’s stock executable is copied into a temporary session directory, **never redistributed or modified**.
+Capture stays on the local network. The interface listens on localhost, and the TV connection uses paired ADB. There is no telemetry or cloud streaming service. Pairing codes are not saved.
 
-All capture requests use non-secure mode `-S 0`. There is no root, SELinux policy change, HDCP/DRM bypass or protected-memory capture. Custom source is MIT-licensed. Python, PyInstaller, ADB and FFmpeg retain their own licenses; packaged dependency notices and a build manifest are included in the app’s `THIRD_PARTY` folder. The FFmpeg binary comes from imageio-ffmpeg; see its source/build links there.
+The TV’s original capture executable is used temporarily and is not modified or redistributed. No root, SELinux changes or HDCP/DRM bypass is used.
+
+SharpCapture source is released under the [MIT license](LICENSE). Bundled dependencies retain their own licenses and notices.

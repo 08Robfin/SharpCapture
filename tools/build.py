@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Build a platform-native standalone folder/app. Run on the target OS/architecture."""
-import base64,hashlib,json,os,pathlib,platform,shutil,subprocess,sys,urllib.request,zipfile
+import base64,hashlib,json,os,pathlib,platform,shutil,subprocess,sys,urllib.request,zipfile,time
 ROOT=pathlib.Path(__file__).resolve().parents[1];os.chdir(ROOT)
 import imageio_ffmpeg
 BIN=ROOT/'bin';BIN.mkdir(exist_ok=True)
 platform_name='windows' if os.name=='nt' else 'darwin'
 url=f'https://dl.google.com/android/repository/platform-tools-latest-{platform_name}.zip'
 archive=ROOT/'build'/'platform-tools.zip';archive.parent.mkdir(exist_ok=True)
-print('Downloading official Android platform-tools',flush=True);urllib.request.urlretrieve(url,archive)
+print('Downloading official Android platform-tools',flush=True)
+for attempt in range(4):
+    try:
+        with urllib.request.urlopen(url,timeout=60) as source,archive.open('wb') as dest:shutil.copyfileobj(source,dest)
+        break
+    except OSError:
+        if attempt==3:raise
+        time.sleep(2**attempt)
 with zipfile.ZipFile(archive) as z:z.extractall(BIN)
 for p in (BIN/'platform-tools').iterdir():
     if p.name in ['adb','fastboot']:p.chmod(0o755)

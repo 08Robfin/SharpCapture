@@ -121,6 +121,7 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
             if(code!=AMEDIA_OK||!drain(0)){fprintf(stderr,"SharpLoop queue failed %d\n",code);break;}
         }else if(!fullwrite(out,plane_y,bytes_y)||!fullwrite(out,b,n))break;
         sync_source(true);draintime+=now()-tick;done++;
+        if(done%120==0)fprintf(stderr,"SharpLoop progress frames=%d capture_ms=%.2f copy_ms=%.2f input_ms=%.2f queue_ms=%.2f drain_ms=%.2f\n",done,captime*1000/done,copytime*1000/done,inputtime*1000/done,queuetime*1000/done,draintime*1000/done);
     }
     if(codec){
         ssize_t index=AMediaCodec_dequeueInputBuffer(codec,1000000);

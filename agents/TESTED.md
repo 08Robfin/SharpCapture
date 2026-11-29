@@ -1,0 +1,35 @@
+# Test record — 2026-11-29
+
+One Sharp4KGoogleTV, MediaTekMT5896/MT9676, Android14,32-bitARMvendorABI. MacBookAirM4host. No other TV model or live Windows host has been tested.
+
+| Test | Result / scope |
+|---|---|
+| Stock non-secure HDMI screenshot | Valid1080pimage after stdin redirected from/dev/null |
+| Whole-TV composition | Xbox picture and Android settings/input overlays visually verified |
+| Raw1080pcapture, pixels discarded | ~30fps; excludes actual pixel reads, encoding and network |
+| Initial720puncachedlive capture | ~14–15fps |
+| Initial1080pH.264local file | ~9.4fps |
+| Synthetic cached encoder720p |99.12fps; generated frames, not capture |
+| Synthetic cached encoder1080p |50.97fps; generated frames, not capture |
+| CacheableDIPGPU720pcopy |~1ms/frame, versus~40msuncached |
+| Improved720pHDMI/wholeTV |~28–29fpsreceived; smooth buffered playback confirmed |
+| DirectMJPEGtiming12s |344frames,29gapsover100ms,maxgap178ms |
+| Later1080pwholeTVlive run |Thousands of consecutive frames, typically24–29fps; still experimental |
+| Source metadata |3840×2160at60Hzforcapturepoints2and10; this is input rate, not delivered capture rate |
+|60fpsUItrial |Low rate/interruptions while old competing sessions were present; not a valid isolated hardware-limit test |
+| Source-switch cleanup |TV->HDMI3->TV repeated; one remoteCaptureCmdremained, expected source/settings |
+| WholeTVmenus |Frame rate drops during TV menu activity; unresolved |
+| Digital loopback |Device4,48kHzPCM16,10channels; first stereo pair confirmed as game audio |
+| Echo reference1997 |Device3initialized, returnedzeros |
+| Earlier playback/output audio |Returnedzeros; no universal audio-format support claim |
+| HyperionMediaProjectioncapture |AndroidUIvisible,HDMIblackonthisTV |
+| Original continuousCaptureCmdcallback |Bindertransferpermissiondenied; no policy changes made |
+| EGLDMA-BUFimport |EGL_EXT_image_dma_buf_importnotadvertised; native-bufferextensionspresent |
+| StandaloneAppleSiliconMac |Built,dependencyself-testandworkerhelpsmoke-testpassed; live packaged capture still to validate |
+| Windows/IntelMac |All three target builds passed in Actions run 46294543172. Later Windows and ARM Mac builds passed; one Intel rerun hit Google download DNS failure. Retry added. No live Windows/Intel TV test. |
+
+Do not turn synthetic throughput, source60Hzor requested encoder60fps into a1080p60capture claim. Preserve measured evidence and revise this table as tests change the conclusions.
+
+## Isolated 1080p60 request
+
+With no competing capture and encoded output discarded locally,180frames:directHDMI29.749fps;wholeTV29.793fps. Capture stage25.46/26.05msperframe,copy2.34/1.91ms,inputwait0.47/0.27ms,queue1.16/1.41ms,drain1.66/2.19ms. Thus the synchronous capture path itself exceeds the16.67msbudget for60fps. This does not establish a universal hardware limit; a different capture path/pipeline is required.
