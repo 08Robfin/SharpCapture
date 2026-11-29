@@ -14,7 +14,7 @@ The next performance target is stable1080p60. It has NOT been achieved. Do not c
 - `native/audio_record.cpp`: AAudio digital loopback with pre/post-start device-ID checks. First2of10channels are the tested stereo source.
 - `viewer.html`: canvas JPEG queue, adaptive pacing, optional Web AudioPCM scheduling, setup and source controls.
 - `tools/build.py`: platform-native PyInstaller package, Google platform-tools download, imageio-ffmpeg binary, notices and hash manifest.
-- `.github/workflows/build.yml`: ARM Mac, Intel Mac and x64 Windows build matrix. Version tags can publish release assets, so DO NOT create a version tag without approval.
+- `.github/workflows/build.yml`: ARM Mac, Intel Mac and x64 Windows build matrix. The workflow only uploads development artifacts. Release publication and version tagging require explicit project-owner approval.
 
 ## Session rules and discoveries
 

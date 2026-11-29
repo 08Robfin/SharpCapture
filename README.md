@@ -15,7 +15,7 @@ Capture your Google TV over the network. View the entire TV screen or an HDMI in
 
 ## Downloads
 
-Get the latest preview from **[Releases](https://github.com/08Robfin/SharpCapture/releases)**.
+No public release is available yet. Development test builds are available under **[Actions → Build desktop apps](https://github.com/08Robfin/SharpCapture/actions)**. Approved releases will appear on the **[Releases](https://github.com/08Robfin/SharpCapture/releases)** page.
 
 | Platform | File |
 | --- | --- |

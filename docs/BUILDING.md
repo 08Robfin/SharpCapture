@@ -32,7 +32,7 @@ The script builds `assets/libsharp_loop.so` and `assets/sharp_audio`, then refre
 
 ## Release downloads
 
-Every push to main runs the three-platform build workflow. Download ZIP artifacts from a successful run. Pushing a version tag such as `v0.1.0` builds all platforms and creates a GitHub prerelease containing the three downloadable ZIPs. Build success is distinct from live hardware validation: CI cannot access the TV.
+Every push to main runs the three-platform build workflow. Download ZIP artifacts from a successful run. Release publication is manual and requires project-owner approval. The build workflow does not publish releases or create version tags. Build success is distinct from live hardware validation: CI cannot access the TV.
 
 ## Local state
 

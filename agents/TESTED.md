@@ -33,3 +33,11 @@ Do not turn synthetic throughput, source60Hzor requested encoder60fps into a1080
 ## Isolated 1080p60 request
 
 With no competing capture and encoded output discarded locally,180frames:directHDMI29.749fps;wholeTV29.793fps. Capture stage25.46/26.05msperframe,copy2.34/1.91ms,inputwait0.47/0.27ms,queue1.16/1.41ms,drain1.66/2.19ms. Thus the synchronous capture path itself exceeds the16.67msbudget for60fps. This does not establish a universal hardware limit; a different capture path/pipeline is required.
+
+## Additional validation
+
+Explicit stock capture rates30,60and119 all delivered~29.8fps at1080p in isolated180-frame tests. Capture points9,11and5 also stayed~29.7fps. Mode0and1initialCaptureInfostructures matched apart from process-local addresses; no continuous-mode toggle was found there.
+
+Downloaded AppleSiliconMacapp self-test passed and live packaged whole-TV1080p capture was verified. CI run46295424004passed all3targets. The Windows package has not been tested live with the TV.
+
+Packaged-app recovery check: intentionally terminated the uniquely identified CaptureCmd process. The app created a replacement session automatically and resumed whole-TV1080pcapture with one process. The test polling script initially exited during the brief no-process gap; subsequent status/process checks confirmed successful recovery.
