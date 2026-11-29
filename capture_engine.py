@@ -3,8 +3,10 @@
 Requires Python 3, adb, ffmpeg and the adjacent libsharp_loop.so.
 No APK, root, or TV setting changes. Tested on Sharp MT5896 Android 14.
 """
-import argparse, collections, http.server, json, os, pathlib, shutil, signal, subprocess, threading, time, uuid
+from media_pipeline import preview_command
+import argparse, re, collections, http.server, json, os, pathlib, shutil, signal, subprocess, threading, time, uuid
 p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--session',help='Unique session path owned by the desktop host')
 p.add_argument('--fps',type=int,choices=[30,60],default=30)
 p.add_argument('--source',choices=['tv','hdmi'],default='tv',help='tv captures the TV composition including OSD; hdmi captures one port directly')
 p.add_argument('--memory',choices=['cached','uncached'],default='cached',help='cached uses the faster tested DIP GPU capture heap')
@@ -17,7 +19,8 @@ a=p.parse_args()
 if a.width<176 or a.height<144 or a.width>1920 or a.height>1080 or a.width%2 or a.height%2: p.error('Use even dimensions between 176x144 and 1920x1080')
 adb=shutil.which('adb'); ffmpeg=shutil.which('ffmpeg')
 if not adb or not ffmpeg: p.error('adb and ffmpeg must already be installed and on PATH')
-remote='/data/local/tmp/sharpcapture-'+uuid.uuid4().hex[:12]
+if a.session and not re.fullmatch(r'/data/local/tmp/sharpcapture-[0-9a-f]{12}',a.session):p.error('Invalid session path')
+remote=a.session or '/data/local/tmp/sharpcapture-'+uuid.uuid4().hex[:12]
 framebytes=a.width*a.height*3//2
 source_args='-p 10' if a.source=='tv' else f'-E 0 -P {a.hdmi} -p 2'
 point=10 if a.source=='tv' else 0
@@ -25,7 +28,7 @@ cv=threading.Condition(); stop=threading.Event(); latest=b''; count=0; arrivals=
 def status():
     with cv:
         fps=(len(arrivals)-1)/(arrivals[-1]-arrivals[0]) if len(arrivals)>1 else 0
-        return dict(source=a.source,frames=count,fps=round(fps,2),width=a.width,height=a.height,hdmi=a.hdmi,age=round(time.monotonic()-arrivals[-1],2) if arrivals else None,stopped=stop.is_set(),error=error)
+        return dict(session=remote,source=a.source,frames=count,fps=round(fps,2),width=a.width,height=a.height,hdmi=a.hdmi,age=round(time.monotonic()-arrivals[-1],2) if arrivals else None,stopped=stop.is_set(),error=error)
 def cleanup_remote():
     # Match the unique session path before terminating any remote process.
     cmd=f'd={remote}; if test -f "$d/capture.pid"; then p=$(cat "$d/capture.pid"); case "$p" in *[!0-9]*|"") ;; *) exe=$(readlink /proc/$p/exe); if test "$exe" = "$d/CaptureCmd.bin"; then kill "$p" 2>/dev/null; fi;; esac; fi'
@@ -67,8 +70,10 @@ def capture():
     logpath.parent.mkdir(parents=True,exist_ok=True)
     try:
         with logpath.open('ab',buffering=0) as log:
+            log.write(('\n--- Session '+remote+' ---\n').encode())
+            session_log_offset=log.tell()
             input_args=['-flags','low_delay','-probesize','32','-analyzeduration','0','-f','h264'] if a.mode=='native' else ['-f','rawvideo','-pixel_format','nv12','-video_size',f'{a.width}x{a.height}','-framerate','4']
-            enc=subprocess.Popen([ffmpeg,'-hide_banner','-loglevel','error']+input_args+['-i','pipe:0','-an','-fps_mode','passthrough','-c:v','mjpeg','-threads','1','-q:v','5','-f','image2pipe','-flush_packets','1','pipe:1'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log)
+            enc=subprocess.Popen(preview_command(ffmpeg,input_args),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log)
             procs.append(enc)
             cap=subprocess.Popen([adb,'-s',a.device,'exec-out',cmd],stdout=enc.stdin,stderr=log)
             procs.append(cap); enc.stdin.close()
@@ -92,6 +97,15 @@ def capture():
             diagnostic=subprocess.run([adb,'-s',a.device,'shell',f'cat {remote}/native.log'],capture_output=True,timeout=5)
             with logpath.open('ab') as saved: saved.write(diagnostic.stdout)
         except Exception:pass
+        if error:
+            try:
+                with logpath.open('rb') as diagnostics:
+                    diagnostics.seek(session_log_offset);detail=diagnostics.read()[-8000:].decode('utf-8','replace')
+                if 'start encoder=1100' in detail:error='TV encoder resources are exhausted. Stop other capture sessions and retry.'
+                else:
+                    lines=[line for line in detail.splitlines() if 'Error' in line or 'failed' in line or 'capture failed' in line]
+                    if lines:error='Capture failed: '+ '; '.join(lines[-3:])
+            except Exception:pass
         # Delete only this session's randomly named scratch directory.
         try: subprocess.run([adb,'-s',a.device,'shell',f'rm -rf {remote}'],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         except Exception: pass
@@ -126,6 +140,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         # Local browser stop only; prevent cross-origin pages from triggering it.
         if self.path!='/stop': self.send_error(404);return
+        if a.session and self.headers.get('X-SharpCapture-Session')!=a.session:self.send_error(403);return
         origin=self.headers.get('Origin')
         if origin and origin!=f'http://{self.headers.get("Host")}': self.send_error(403);return
         stop_capture();self.send_response(204);self.end_headers()

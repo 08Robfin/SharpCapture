@@ -32,11 +32,13 @@ for p in metadata.glob('imageio_ffmpeg-*.dist-info/licenses/*'):
     if p.is_file():shutil.copy2(p,licenses/('imageio-'+p.name))
 (licenses/'FFMPEG.txt').write_text('FFmpeg binary supplied by imageio-ffmpeg. Build details: https://github.com/imageio/imageio-ffmpeg\nFFmpeg license/source: https://ffmpeg.org/legal.html and https://github.com/imageio/ffmpeg-binaries\nThis FFmpeg build is redistributed under its own license, not the project MIT license.\n')
 (licenses/'build-manifest.json').write_text(json.dumps({'platform':platform.platform(),'python':sys.version,'platform_tools_url':url,'platform_tools_sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'ffmpeg_sha256':hashlib.sha256(ffmpeg.read_bytes()).hexdigest()},indent=2))
-args=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--name','SharpCapture','--onedir','--hidden-import','uuid','--hidden-import','signal','--hidden-import','collections','--add-data','viewer.html:.','--add-data','capture_engine.py:.','--add-data','assets:assets','--add-data','THIRD_PARTY:THIRD_PARTY','--add-binary','bin/platform-tools:bin/platform-tools','--add-binary',f'bin/{"ffmpeg.exe" if os.name=="nt" else "ffmpeg"}:bin']
+args=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--name','SharpCapture','--onedir','--hidden-import','uuid','--hidden-import','signal','--hidden-import','collections','--hidden-import','media_pipeline','--add-data','viewer.html:.','--add-data','capture_engine.py:.','--add-data','assets:assets','--add-data','THIRD_PARTY:THIRD_PARTY','--add-binary','bin/platform-tools:bin/platform-tools','--add-binary',f'bin/{"ffmpeg.exe" if os.name=="nt" else "ffmpeg"}:bin']
 if sys.platform=='darwin':args+=['--windowed','--osx-bundle-identifier','io.sharpcapture.desktop']
 args+=['app.py'];subprocess.run(args,check=True)
 exe=ROOT/'dist'/('SharpCapture.app/Contents/MacOS/SharpCapture' if sys.platform=='darwin' else 'SharpCapture/SharpCapture.exe')
 subprocess.run([str(exe),'--self-test'],check=True)
 subprocess.run([str(exe),'--http-self-test'],check=True,env={**os.environ,'PYTHONUTF8':'0','PYTHONCOERCECLOCALE':'0'})
 subprocess.run([str(exe),'--capture-worker','--help'],check=True)
+subprocess.run([str(exe),'--media-self-test'],check=True)
+if os.name=='nt':shutil.copy2(ROOT/'tools'/'Close SharpCapture.cmd',ROOT/'dist'/'SharpCapture'/'Close SharpCapture.cmd')
 print('Build and bundled-worker smoke tests passed.',flush=True)

@@ -47,3 +47,11 @@ Packaged-app recovery check: intentionally terminated the uniquely identified Ca
 Windows testing reported a cp1252 UnicodeDecodeError when serving viewer.html. Fixed by reading the interface explicitly as UTF-8, and making settings and ADB text encoding explicit. Added a real HTTP regression test with a simulated cp1252 default and a packaged --http-self-test run in CI. Build/startup checks alone did not exercise the page route and missed this defect.
 
 The owner authorized an alpha prerelease on 2026-11-29. Use v0.1.0-alpha.1; stable v0.1.0 remains unapproved. Release assets should contain the actual app ZIPs, with no GitHub Actions outer ZIP.
+
+## Windows Stop / Start failure
+
+Windows connected with the Mac capture host and Mac ADB server completely stopped. No Mac relay was needed. Windows Stop left two active CaptureCmd processes on the TV. Logs showed ~60ms capture time (about15fps) and later encoder error1100 (insufficient resources). Manual cleanup removed the abandoned instances.
+
+Fix: graceful worker shutdown over loopback HTTP, session-scoped direct TV cleanup as fallback, Windows worker child-tree termination, and an owned-session recovery record. Preview timestamps are regenerated monotonically without adding/dropping frames. A stopped stream no longer displays stale FPS.
+
+Validation: seven unit/HTTP/cleanup tests passed. The real-TV test completed three Start/Stop cycles at25.7–28.5fps and verified zero capture processes after every Stop. The host media self-test converted all12synthetic H.264 frames into12JPEGs. Windows packaged tests must pass before distributing the replacement.
