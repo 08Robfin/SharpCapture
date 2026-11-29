@@ -41,3 +41,9 @@ Explicit stock capture rates30,60and119 all delivered~29.8fps at1080p in isolate
 Downloaded AppleSiliconMacapp self-test passed and live packaged whole-TV1080p capture was verified. CI run46295424004passed all3targets. The Windows package has not been tested live with the TV.
 
 Packaged-app recovery check: intentionally terminated the uniquely identified CaptureCmd process. The app created a replacement session automatically and resumed whole-TV1080pcapture with one process. The test polling script initially exited during the brief no-process gap; subsequent status/process checks confirmed successful recovery.
+
+## Windows interface encoding regression
+
+Windows testing reported a cp1252 UnicodeDecodeError when serving viewer.html. Fixed by reading the interface explicitly as UTF-8, and making settings and ADB text encoding explicit. Added a real HTTP regression test with a simulated cp1252 default and a packaged --http-self-test run in CI. Build/startup checks alone did not exercise the page route and missed this defect.
+
+The owner authorized an alpha prerelease on 2026-11-29. Use v0.1.0-alpha.1; stable v0.1.0 remains unapproved. Release assets should contain the actual app ZIPs, with no GitHub Actions outer ZIP.

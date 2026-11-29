@@ -22,12 +22,12 @@ def endpoint(v):
 class Manager:
     def __init__(self):
         self.lock=threading.RLock();self.audio_lock=threading.Lock();self.proc=None;self.audio=None;self.log=None;self.remote=None;self.error='';self.wanted=False;self.recovering=False;self.last_retry=0;self.retries=0;self.settings={'device':'','source':'tv','quality':'720','switch_input':True,'rate':'30'}
-        try:self.settings.update(json.loads(CONFIG.read_text()))
+        try:self.settings.update(json.loads(CONFIG.read_text(encoding="utf-8")))
         except (OSError,ValueError):pass
         self.settings['rate']='30'
     def adb(self,*args,timeout=15):
         if not ADB:raise RuntimeError('ADB is missing. Download the complete app or see the source setup guide.')
-        r=subprocess.run([ADB,*args],capture_output=True,text=True,timeout=timeout,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+        r=subprocess.run([ADB,*args],capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
         if r.returncode:raise RuntimeError((r.stderr or r.stdout or 'ADB failed').strip()[-1200:])
         return r.stdout.strip()
     def stop(self,reset=True):
@@ -81,7 +81,7 @@ class Manager:
                     except (OSError,TimeoutError):pass
                     time.sleep(.25)
                 else:raise RuntimeError('No TV picture arrived. Check that the TV is on and a supported unprotected source is visible.')
-                CONFIG.write_text(json.dumps(v,indent=2))
+                CONFIG.write_text(json.dumps(v,indent=2),encoding="utf-8")
             except Exception:self.stop(reset=False);raise
     def status(self):
         s={'frames':0,'fps':0,'stopped':True,'error':self.error,'settings':self.settings,'recovering':self.recovering,'dependencies':{'adb':bool(ADB),'ffmpeg':bool(FFMPEG)}}
@@ -121,7 +121,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():self.send_error(403);return
         path=self.path.split('?')[0]
-        if path=='/':self.respond((ROOT/'viewer.html').read_text().replace('__TOKEN__',TOKEN).encode(),mime='text/html; charset=utf-8');return
+        if path=='/':self.respond((ROOT/'viewer.html').read_text(encoding='utf-8').replace('__TOKEN__',TOKEN).encode(),mime='text/html; charset=utf-8');return
         if path=='/api/status':self.respond(M.status());return
         if path=='/video':
             try:
@@ -169,14 +169,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 address=endpoint(body.get('address'));code=body.get('code','')
                 if not re.fullmatch(r'\d{6}',code):raise ValueError('Enter the six-digit pairing code shown on the TV')
                 # Pass the code via stdin so it never appears in a process command line or log.
-                r=subprocess.run([ADB,'pair',address],input=code+'\n',text=True,capture_output=True,timeout=30,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+                r=subprocess.run([ADB,'pair',address],input=code+'\n',text=True,encoding='utf-8',errors='replace',capture_output=True,timeout=30,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
                 if r.returncode or 'Successfully paired' not in r.stdout:raise RuntimeError('Pairing failed. Open the TV pairing-code dialog again and check its address and code.')
                 self.respond({'message':'Paired. Use the separate wireless-debugging connection port to start capture.'})
             else:self.send_error(404)
         except (Exception) as e:
             M.error=str(e);self.respond({'error':str(e)},400)
+def http_self_test():
+    server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/',timeout=5) as response:
+            assert response.status==200
+            assert response.headers.get_content_charset()=='utf-8'
+            page=response.read().decode('utf-8')
+            assert 'SharpCapture' in page and 'Whole TV screen' in page
+            assert '__TOKEN__' not in page
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/api/status',timeout=5) as response:
+            assert 'settings' in json.load(response)
+        print('SharpCapture HTTP interface self-test passed')
+    finally:server.shutdown();server.server_close();thread.join(timeout=5)
+
 def main():
-    if '--self-test' in sys.argv:
+    if '--http-self-test' in sys.argv:
+        http_self_test();return
+    if '--self-test'  in sys.argv:
         assert ADB and FFMPEG,'Bundled dependencies missing'
         assert (ROOT/'assets'/'libsharp_loop.so').exists()
         assert (ROOT/'assets'/'sharp_audio').exists()

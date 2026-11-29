@@ -15,7 +15,9 @@ Capture your Google TV over the network. View the entire TV screen or an HDMI in
 
 ## Downloads
 
-No public release is available yet. Development test builds are available under **[Actions → Build desktop apps](https://github.com/08Robfin/SharpCapture/actions)**. Approved releases will appear on the **[Releases](https://github.com/08Robfin/SharpCapture/releases)** page.
+Download the **[v0.1.0-alpha.1 prerelease](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.1)**. This is an early test build; stable v0.1.0 is reserved for a verified release.
+
+Use the app ZIP under **Assets**, not GitHub’s source-code archives. Extract it once and open the app.
 
 | Platform | File |
 | --- | --- |

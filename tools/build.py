@@ -37,5 +37,6 @@ if sys.platform=='darwin':args+=['--windowed','--osx-bundle-identifier','io.shar
 args+=['app.py'];subprocess.run(args,check=True)
 exe=ROOT/'dist'/('SharpCapture.app/Contents/MacOS/SharpCapture' if sys.platform=='darwin' else 'SharpCapture/SharpCapture.exe')
 subprocess.run([str(exe),'--self-test'],check=True)
+subprocess.run([str(exe),'--http-self-test'],check=True,env={**os.environ,'PYTHONUTF8':'0','PYTHONCOERCECLOCALE':'0'})
 subprocess.run([str(exe),'--capture-worker','--help'],check=True)
 print('Build and bundled-worker smoke tests passed.',flush=True)
