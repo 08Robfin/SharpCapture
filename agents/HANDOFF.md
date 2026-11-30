@@ -276,6 +276,8 @@ Audio scheduling uses Web Audio with adjustable delay, initially 500 ms, and gai
 
 The stream is reported as darker and much more saturated than the actual TV. No objective color validation has been done.
 
+**Owner’s sidenote:** HDR is enabled on the setup, and the owner suspects it may explain the color difference. Treat HDR/SDR transfer or tone mapping as an investigation lead, not a confirmed diagnosis.
+
 Investigation candidates, not established diagnoses:
 
 - Full versus limited YUV range conversion at capture, H.264 encoding or JPEG conversion.
