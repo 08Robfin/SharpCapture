@@ -471,3 +471,14 @@ Validation: 29 unit/HTTP tests and JavaScript syntax/diff checks passed. The fix
 production transport passed the live 256-byte probe on Windows. Full packaged
 picture/audio and hidden-console validation remain outstanding; do not call
 this a verified capture release.
+
+Additional validation for code commit b70a6e3: 3,634 bytes of synthetic H.264
+were emitted by TV printf and returned unchanged through the selected Windows
+transport; the production FFmpeg conversion decoded all 12 test frames without
+errors. Everything stayed in memory; no capture, recording or TV file writes.
+Windows Actions job in run 46447978598 passed unit tests, packaged dependency/
+HTTP/worker/media/ADB smoke tests, native-window shutdown regression and ZIP
+upload. The downloaded ZIP passed integrity checks and its capture_engine.py
+exactly matched tested source. This is a development artifact on PR #1, not a
+published release. The owner still needs to verify the real picture, audio,
+absence of child console windows and Stop/Start with that artifact.
