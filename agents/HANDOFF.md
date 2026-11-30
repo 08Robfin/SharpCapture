@@ -29,6 +29,17 @@ Handle reloads and multiple app tabs deliberately. A page reload or a briefly lo
 
 The owner wants to download, extract once, open an EXE/app, and use the interface. No long terminal setup, no manual worker cleanup, and no separate quit utility as a requirement.
 
+### GUI and onboarding preference
+
+The owner wants a better-looking, more polished GUI and much simpler onboarding and TV connection. The reference is **Duolingo-style onboarding**: a guided sequence that asks for just one input or decision at a time, rather than presenting a dense setup form.
+
+Each step should explain where to go on the TV, what to look for, and what to enter. For example: introduce the connection process; guide to Developer options and Wireless debugging; guide to the pairing-code dialog; ask for the pairing address; then ask for the code; explain and ask for the separate connection address; verify connection; then show the preview. This is an illustrative flow, not a fixed requirement to add unnecessary steps. Avoid asking again for values the app can reliably discover or reuse.
+
+Keep pairing and connection ports clearly distinguished. Use plain language, short instructions, visible progress, Back/Continue controls, inline validation, and useful recovery guidance. Returning to an already paired TV should be simpler than first-time setup. Keep advanced diagnostics and technical details out of the primary flow unless needed to solve a problem.
+
+The Duolingo comparison refers to focused, approachable step-by-step interaction, not a request to copy its branding, mascots, or gamification. This is a recorded design preference, not an implemented redesign. Reliability, correct shutdown, faithful colors, and the 1080p60 performance goal remain required.
+
+
 ## 2. Where the project is
 
 Repository: https://github.com/08Robfin/SharpCapture
