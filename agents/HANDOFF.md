@@ -506,3 +506,10 @@ plus rejection of a foreign worker during startup/status. All subprocess and
 TV operations in these regressions are mocked; no capture was started.
 Development version is 0.1.0-dev.20261130.3. Packaged validation is next;
 live picture/audio and 60 fps remain unverified.
+
+Updated Windows Actions job in run 46449268530 passed all packaging, smoke,
+HTTP, dependency, worker/media/ADB and native shutdown checks at code commit
+2db5db4. Its downloaded development ZIP passed archive integrity and its worker
+source matched the tested checkout exactly. This supersedes the earlier
+b70a6e3 development artifact. No release/tag was published and no local app,
+capture or recording was started. Live picture/audio validation remains open.
