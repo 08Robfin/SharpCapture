@@ -15,7 +15,7 @@ Capture your Google TV over the network. View the entire TV screen or an HDMI in
 
 ## Downloads
 
-Download the **[v0.1.0-alpha.3 Windows prerelease](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.3)**. This is an early test build; stable v0.1.0 is reserved for a verified release. Mac downloads remain available in [alpha.1](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.1); the Windows lifecycle fixes below were tested on Windows.
+Download the **[v0.1.0-alpha.4 Windows prerelease](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.4)**. This is an early test build; stable v0.1.0 is reserved for a verified release. Mac downloads remain available in [alpha.1](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.1); the Windows lifecycle fixes below were tested on Windows.
 
 Use the app ZIP under **Assets**, not GitHub’s source-code archives. Extract it once and open the app.
 
