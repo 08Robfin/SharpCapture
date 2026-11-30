@@ -3,6 +3,7 @@
 import argparse,array,atexit,errno,http.server,ipaddress,json,os,pathlib,re,runpy,secrets,shutil,subprocess,sys,threading,time,urllib.parse,urllib.request,webbrowser
 from desktop_lifecycle import ViewerLeases,own_windows_children,session_cleanup_command,audio_cleanup_command
 from adb_discovery import discover_at
+from media_pipeline import adb_stream_args
 ROOT=pathlib.Path(getattr(sys,'_MEIPASS',pathlib.Path(__file__).resolve().parent))
 if '--capture-worker' in sys.argv:
     sys.argv=[str(ROOT/'capture_engine.py')]+sys.argv[sys.argv.index('--capture-worker')+1:]
@@ -17,7 +18,7 @@ DATA=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()/'Library'/'A
 DATA.mkdir(parents=True,exist_ok=True)
 os.environ['SHARPCAPTURE_LOG_DIR']=str(DATA)
 CONFIG=DATA/'settings.json';TOKEN=secrets.token_urlsafe(24)
-VERSION='0.1.0-dev.20261130.1'
+VERSION='0.1.0-dev.20261130.2'
 # Each app uses its own local ADB server, never a remote/shared host.
 os.environ['ADB_SERVER_SOCKET']='tcp:15037'
 ADB_USED=False
@@ -268,7 +269,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with M.lock:
                     if not M.wanted or not M.remote:self.send_error(409,'Start capture first');return
                     d=M.remote;cmd=f'echo $$ >{d}/audio.pid; SHARP_AUDIO_STEREO=1 SHARP_AUDIO_BLOCKS=36000 exec {d}/sharp_audio 4 10 1 </dev/null 2>{d}/audio.log'
-                    proc=subprocess.Popen([ADB,'-s',M.settings['device'],'shell','-T',cmd],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0);M.audio=proc
+                    proc=subprocess.Popen([ADB,'-s',M.settings['device'],*adb_stream_args(),cmd],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0);M.audio=proc
                 self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Cache-Control','no-store');self.end_headers()
                 while True:
                     b=proc.stdout.read(19200)

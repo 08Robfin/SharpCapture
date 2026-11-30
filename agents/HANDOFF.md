@@ -446,3 +446,28 @@ is rejected before stopping a currently running stream.
 Validation: 26 unit/HTTP tests passed on Windows, including five new startup
 regressions. No app, capture or recording was launched on this PC. This change
 has not passed a packaged live TV test and is not a new release.
+
+## 2026-11-30 Windows green corruption and console windows
+
+The owner re-enabled Wireless debugging and connected successfully with alpha.3.
+Their screenshot shows about 28 fps but a heavily corrupted green preview, plus
+two blank Windows terminal windows after Start. Current local runtime logs also
+contain H.264 slice/decode errors. Successful frame counting is not image health.
+
+A read-only probe over the existing authorized connection reproduced byte
+corruption: remote printf emitted bytes 0 through 255; Windows `adb shell -T`
+returned 257 bytes, replacing LF with CRLF, while `adb exec-out` returned all 256
+unchanged. This is a confirmed transport defect, not evidence of a bad raw NV12
+layout. No capture or recording was started for the probe. Both raw audio and
+H.264 must use exec-out on Windows. Other platforms retain shell-v2. The shared
+selection is in media_pipeline.adb_stream_args; tools/check-adb-transport.py
+repeats the exact-byte live check without TV file writes or capture.
+
+The capture worker also lacked CREATE_NO_WINDOW on its ADB/FFmpeg children.
+Applied it to setup, streaming, diagnostics and cleanup calls, and handled
+ConnectionAbortedError as a normal disconnected preview client.
+
+Validation: 29 unit/HTTP tests and JavaScript syntax/diff checks passed. The fixed
+production transport passed the live 256-byte probe on Windows. Full packaged
+picture/audio and hidden-console validation remain outstanding; do not call
+this a verified capture release.
