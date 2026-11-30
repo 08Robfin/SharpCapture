@@ -4,7 +4,7 @@ Requires Python 3, adb, ffmpeg and the adjacent libsharp_loop.so.
 No APK, root, or TV setting changes. Tested on Sharp MT5896 Android 14.
 """
 from media_pipeline import preview_command,adb_stream_args
-from desktop_lifecycle import session_cleanup_command,own_windows_children
+from desktop_lifecycle import session_cleanup_command,own_windows_children,CaptureChildren
 import argparse, re, collections, http.server, json, os, pathlib, shutil, signal, subprocess, threading, time, uuid
 CHILD_FLAGS=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
 p=argparse.ArgumentParser(description=__doc__)
@@ -27,8 +27,8 @@ remote=a.session or '/data/local/tmp/sharpcapture-'+uuid.uuid4().hex[:12]
 framebytes=a.width*a.height*3//2
 source_args='-p 10' if a.source=='tv' else f'-E 0 -P {a.hdmi} -p 2'
 point=10 if a.source=='tv' else 0
-cv=threading.Condition(); stop=threading.Event(); latest=b''; count=0; arrivals=collections.deque(maxlen=60); error=''; started=time.monotonic(); procs=[]; remote_stopped=False
-stop_lock=threading.Lock()
+children=CaptureChildren()
+cv=threading.Condition(); stop=children.stopped; latest=b''; count=0; arrivals=collections.deque(maxlen=60); error=''; started=time.monotonic(); remote_stopped=False
 def status():
     with cv:
         fps=(len(arrivals)-1)/(arrivals[-1]-arrivals[0]) if len(arrivals)>1 else 0
@@ -43,17 +43,14 @@ def cleanup_remote():
     except Exception:pass
 
 def stop_capture():
-    with stop_lock:
-        if stop.is_set(): return
-        stop.set()
-        # Unblock the media pipes before waiting for the TV. The native
-        # adapter handles EPIPE and SIGTERM by closing its own HAL handle.
-        for proc in procs:
-            if proc.poll() is None: proc.terminate()
-        cleanup_remote()
-        with cv: cv.notify_all()
+    # Child creation and termination share one lock. No child can be added
+    # after this cleanup begins, even if Stop arrives during startup.
+    if not children.terminate():return
+    cleanup_remote()
+    with cv: cv.notify_all()
 def capture():
     global latest,count,error
+    if stop.is_set():return
     # stdin must be /dev/null: otherwise fd 0 is an adbd socket rejected by the vendor HAL.
     # Each command overwrites one raw frame; only a complete, size-checked frame is transmitted.
     cmd=(f'd={remote}; mkdir "$d" || exit 1; trap \'rm -rf "$d"\' EXIT HUP INT TERM; '
@@ -67,7 +64,9 @@ def capture():
             error='Missing libsharp_loop.so next to sharp_preview.py';stop_capture();return
         try:
             subprocess.run([adb,'-s',a.device,'shell',f'mkdir -p {remote}'],check=True,timeout=10,creationflags=CHILD_FLAGS)
+            if stop.is_set():return
             subprocess.run([adb,'-s',a.device,'push',str(lib),remote+'/libsharp_loop.so'],check=True,timeout=10,stdout=subprocess.DEVNULL,creationflags=CHILD_FLAGS)
+            if stop.is_set():return
         except Exception as e:
             error=str(e);stop_capture();return
         cmd=(f'd={remote}; '
@@ -83,11 +82,12 @@ def capture():
             log.write(('\n--- Session '+remote+' ---\n').encode())
             session_log_offset=log.tell()
             input_args=['-flags','low_delay','-probesize','32','-analyzeduration','0','-f','h264'] if a.mode=='native' else ['-f','rawvideo','-pixel_format','nv12','-video_size',f'{a.width}x{a.height}','-framerate','4']
-            enc=subprocess.Popen(preview_command(ffmpeg,input_args),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,creationflags=CHILD_FLAGS)
-            procs.append(enc)
+            enc=children.start(preview_command(ffmpeg,input_args),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,creationflags=CHILD_FLAGS)
+            if enc is None:return
             transport=adb_stream_args(a.transport)
-            cap=subprocess.Popen([adb,'-s',a.device,*transport,cmd],stdin=subprocess.DEVNULL,stdout=enc.stdin,stderr=log,creationflags=CHILD_FLAGS)
-            procs.append(cap); enc.stdin.close()
+            cap=children.start([adb,'-s',a.device,*transport,cmd],stdin=subprocess.DEVNULL,stdout=enc.stdin,stderr=log,creationflags=CHILD_FLAGS)
+            enc.stdin.close()
+            if cap is None:return
             buf=b''
             while not stop.is_set():
                 chunk=os.read(enc.stdout.fileno(),65536)
@@ -104,6 +104,7 @@ def capture():
     except Exception as e: error=str(e)
     finally:
         stop_capture()
+        children.reap()
         try:
             diagnostic=subprocess.run([adb,'-s',a.device,'shell',f'cat {remote}/native.log'],capture_output=True,timeout=5,creationflags=CHILD_FLAGS)
             with logpath.open('ab') as saved: saved.write(diagnostic.stdout)

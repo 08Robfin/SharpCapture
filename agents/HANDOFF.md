@@ -482,3 +482,27 @@ upload. The downloaded ZIP passed integrity checks and its capture_engine.py
 exactly matched tested source. This is a development artifact on PR #1, not a
 published release. The owner still needs to verify the real picture, audio,
 absence of child console windows and Stop/Start with that artifact.
+
+## 2026-11-30 cancellation and worker identity follow-up
+
+Owner is available in chat but away from the TV, and requested continued work.
+Keep the earlier restriction against starting capture/recording on this PC.
+
+Stop now signals startup cancellation before waiting on the manager lock.
+Startup checks that signal after connection/setup operations and before/after
+worker startup, so a pending Stop cannot be overwritten by a late wanted=True.
+The worker serializes media-child creation and termination with CaptureChildren;
+once Stop begins, no new FFmpeg/ADB media child can be added. Exited children
+are reaped, with a bounded forced-exit fallback. Worker startup checks stop
+between remote staging operations.
+
+Startup and status also require the worker's unique session ID to match the
+manager's current session. A stale worker on the preview port cannot report a
+successful new start or supply healthy frame counters for another session.
+
+Validation: 35 unit/HTTP tests passed on Windows. New tests exercise actual
+thread interleavings during blocked connection, TV mkdir and child creation,
+plus rejection of a foreign worker during startup/status. All subprocess and
+TV operations in these regressions are mocked; no capture was started.
+Development version is 0.1.0-dev.20261130.3. Packaged validation is next;
+live picture/audio and 60 fps remain unverified.
