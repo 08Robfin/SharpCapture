@@ -42,10 +42,13 @@ for action in ['X','Exit','Quit','forced exit','last tab']:
   with http.open('http://127.0.0.1:8766/') as response:
    token=re.search("const TOKEN='([^']+)'",response.read().decode()).group(1)
   with http.open('http://127.0.0.1:8766/api/status') as response:
-   assert json.load(response)['version']=='0.1.0-alpha.2'
+   assert json.load(response)['version']=='0.1.0-alpha.3'
   try:post('pair',{'address':'127.0.0.1:1','code':'000000'})
   except urllib.error.HTTPError as e:assert e.code==400
   assert available(15037),'ADB ownership was not exercised'
+  user.PostMessageW(hwnd,0x111,2,0)
+  time.sleep(.3)
+  assert p.poll() is None,'Open web interface unexpectedly closed the app'
   if action=='X':user.PostMessageW(hwnd,0x10,0,0)
   elif action=='Exit':user.PostMessageW(hwnd,0x111,1,0)
   elif action=='Quit':post('quit')

@@ -16,7 +16,7 @@ DATA=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()/'Library'/'A
 DATA.mkdir(parents=True,exist_ok=True)
 os.environ['SHARPCAPTURE_LOG_DIR']=str(DATA)
 CONFIG=DATA/'settings.json';TOKEN=secrets.token_urlsafe(24)
-VERSION='0.1.0-alpha.2'
+VERSION='0.1.0-alpha.3'
 # Each app uses its own local ADB server, never a remote/shared host.
 os.environ['ADB_SERVER_SOCKET']='tcp:15037'
 ADB_USED=False
@@ -351,7 +351,7 @@ def main():
     status_window=None
     if os.name=='nt' and not a.no_browser:
         from windows_status import StatusWindow
-        status_window=StatusWindow(close_console)
+        status_window=StatusWindow(close_console,lambda:webbrowser.open('http://127.0.0.1:8766/'))
     if not a.no_browser:
         def watch_viewers():
             while not SHUTTING_DOWN.wait(1):

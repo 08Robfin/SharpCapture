@@ -349,7 +349,7 @@ The owner is frustrated by repeated broken builds and excessive usage. Be brief,
 The instruction for the turn that wrote this handoff was **documentation only**. No additional application fixes, builds, releases or TV operations were authorized in that turn.
 
 
-## 2026-11-30 Windows alpha.2 continuation
+## 2026-11-30 Windows alpha.3 continuation
 
 The owner explicitly requested publishing a working Windows update on GitHub,
 prioritizing reliable shutdown and deferring 60 fps. They requested one EXE with
@@ -373,7 +373,7 @@ This is not a measured final-package gameplay result or a 60 fps claim.
 Full-range SDR comparison improved neutral-patch error; HDR remains unverified.
 The latest stereo transport change still needs live audible-content validation.
 
-Final alpha.2 Windows package: 13 unit/HTTP tests and bundled dependency, HTTP,
+Final alpha.3 Windows package: 13 unit/HTTP tests and bundled dependency, HTTP,
 worker import, media conversion and ADB smoke tests passed. Real packaged Win32
 X, Exit, browser Quit, forced termination and last-tab close each removed the
 window, host listener and private ADB daemon. Reload/second-tab survival passed.
@@ -387,7 +387,7 @@ in D state. Simple shell commands and network still respond; reported state is
 Dreaming. adb reboot, svc power reboot and shell reboot did not complete;
 sys.powerctl reported a pending normal reboot. The precise trigger is unknown;
 the failure appeared during this session's experiments. The owner said nobody
-is home to power-cycle the TV. Do not claim the final alpha.2 package has passed
+is home to power-cycle the TV. Do not claim the final alpha.3 package has passed
 a fresh live capture test. No root/SELinux/firmware changes or forced kernel
 reboot were attempted. Do not keep launching more blocked filesystem commands.
 A physical power cycle and renewed wireless-debug port discovery are needed.
@@ -396,3 +396,5 @@ A physical power cycle and renewed wireless-debug port discovery are needed.
 57 distinct source pictures/s, but the shared-ring encoding prototype did not
 achieve 60 fps. No prototype or copied proprietary vendor binaries is included
 in the repository or release. Main interface remains limited to 30 fps.
+
+Final window refinement: native themed controls with Segoe UI, automatic browser opening and an Open web interface button. The titlebar X remains the standard Windows control. Later reboot attempts were followed by loss of TV network connectivity; a confirmed successful boot has not been observed. Owner-provided MAC was used for unicast and directed-broadcast Wake-on-LAN, without a service response. No MAC address is retained in this repository.

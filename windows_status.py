@@ -4,10 +4,11 @@ import threading
 
 
 class StatusWindow:
-    def __init__(self, on_exit):
+    def __init__(self, on_exit, on_open=None):
         self.ready = threading.Event()
         self.error = None
         self.on_exit = on_exit
+        self.on_open = on_open
         self.thread = threading.Thread(target=self._run, name='desktop-window', daemon=True)
         self.thread.start()
         if not self.ready.wait(10):raise RuntimeError('Could not open the desktop window')
@@ -67,7 +68,12 @@ class StatusWindow:
                     closing = True
                     user.SetWindowTextW(self.label, 'Stopping capture and ADB…')
                     user.EnableWindow(self.button, False)
+                    user.EnableWindow(self.open_button, False)
                     threading.Thread(target=self.on_exit, daemon=True).start()
+                return 0
+            if message == 0x0111 and wp & 0xffff == 2:
+                if not closing and self.on_open:
+                    threading.Thread(target=self.on_open, daemon=True).start()
                 return 0
             if message == 0x8001:
                 user.DestroyWindow(hwnd)
@@ -85,14 +91,24 @@ class StatusWindow:
         if not user.RegisterClassW(ctypes.byref(wc)):raise ctypes.WinError(ctypes.get_last_error())
         # Caption, system menu and minimize only: a small fixed-size utility.
         self.hwnd = user.CreateWindowExW(0, name, 'SharpCapture', 0x00CA0000,
-            0x80000000, 0x80000000, 370, 160, None, None, instance, None)
+            0x80000000, 0x80000000, 410, 190, None, None, instance, None)
         if not self.hwnd:raise ctypes.WinError(ctypes.get_last_error())
         self.label = user.CreateWindowExW(0, 'STATIC', 'SharpCapture is running.',
-            0x50000000, 24, 22, 320, 24, self.hwnd, None, instance, None)
+            0x50000000, 24, 22, 350, 24, self.hwnd, None, instance, None)
+        hint = user.CreateWindowExW(0, 'STATIC', 'The controls open in your web browser.',
+            0x50000000, 24, 50, 350, 24, self.hwnd, None, instance, None)
+        self.open_button = user.CreateWindowExW(0, 'BUTTON', 'Open web interface',
+            0x50010001, 24, 94, 230, 32, self.hwnd, 2, instance, None)
         self.button = user.CreateWindowExW(0, 'BUTTON', 'Exit',
-            0x50010001, 240, 64, 90, 30, self.hwnd, 1, instance, None)
-        font = gdi.GetStockObject(17)
-        for control in (self.label, self.button):user.SendMessageW(control, 0x0030, font, 1)
+            0x50010000, 270, 94, 90, 32, self.hwnd, 1, instance, None)
+        gdi.CreateFontW.argtypes = [ctypes.c_int] * 5 + [w.DWORD] * 8 + [w.LPCWSTR]
+        gdi.CreateFontW.restype = w.HANDLE
+        font = gdi.CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, 'Segoe UI')
+        for control in (self.label, hint, self.open_button, self.button):
+            user.SendMessageW(control, 0x0030, font or gdi.GetStockObject(17), 1)
+        theme = ctypes.WinDLL('uxtheme')
+        theme.SetWindowTheme.argtypes = [w.HWND, w.LPCWSTR, w.LPCWSTR]
+        for control in (self.open_button, self.button):theme.SetWindowTheme(control, 'Explorer', None)
         user.ShowWindow(self.hwnd, 5)
         self.ready.set()
         msg = w.MSG()
@@ -101,3 +117,5 @@ class StatusWindow:
             user.DispatchMessageW(ctypes.byref(msg))
         user.UnregisterClassW.argtypes = [w.LPCWSTR, w.HINSTANCE]
         user.UnregisterClassW(name, instance)
+        gdi.DeleteObject.argtypes = [w.HANDLE]
+        if font:gdi.DeleteObject(font)

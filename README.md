@@ -15,7 +15,7 @@ Capture your Google TV over the network. View the entire TV screen or an HDMI in
 
 ## Downloads
 
-Download the **[v0.1.0-alpha.2 Windows prerelease](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.2)**. This is an early test build; stable v0.1.0 is reserved for a verified release. Mac downloads remain available in [alpha.1](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.1); the Windows lifecycle fixes below were tested on Windows.
+Download the **[v0.1.0-alpha.3 Windows prerelease](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.3)**. This is an early test build; stable v0.1.0 is reserved for a verified release. Mac downloads remain available in [alpha.1](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.1); the Windows lifecycle fixes below were tested on Windows.
 
 Use the app ZIP under **Assets**, not GitHub’s source-code archives. Extract it once and open the app.
 
@@ -27,7 +27,7 @@ Use the app ZIP under **Assets**, not GitHub’s source-code archives. Extract i
 
 Extract the ZIP, then open **SharpCapture.app** on Mac or **SharpCapture.exe** on Windows. Keep the extracted Windows folder together. The app opens its interface in your browser at `http://127.0.0.1:8766`.
 
-On Windows, the same EXE also opens a small **SharpCapture is running** window. Its normal Windows close button and its **Exit** button both stop the app and its ADB process. There is no separate stop executable.
+On Windows, the same EXE also opens a small **SharpCapture is running** window. Use **Open web interface** to reopen the browser controls. Its normal Windows close button and its **Exit** button both stop the app and its ADB process. There is no separate stop executable.
 
 Python, ADB and FFmpeg are included in packaged downloads. Preview builds are unsigned and macOS builds are not notarized. Windows has also been tested live with the TV, including repeated Start/Stop and process cleanup.
 
