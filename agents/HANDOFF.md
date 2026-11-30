@@ -513,3 +513,34 @@ HTTP, dependency, worker/media/ADB and native shutdown checks at code commit
 source matched the tested checkout exactly. This supersedes the earlier
 b70a6e3 development artifact. No release/tag was published and no local app,
 capture or recording was started. Live picture/audio validation remains open.
+
+## 2026-11-30 live follow-up: source-dependent corruption
+
+The owner confirmed dev3 still showed a badly corrupted picture, then explicitly
+authorized short controlled capture diagnostics on this PC. Run one session at
+a time and verify cleanup; do not change TV inputs or settings for these tests.
+The owner controls the input and later provided an unprotected Xbox screen.
+
+Stock NV12 and the normal adapter initially returned corrupt pixels before
+encoding. RGB produced clean settings-menu pictures, so an RGB conversion
+experiment was compiled with the official NDK and the TV's existing libyuv.
+However, the owner was changing between the Apple TV and other screens during
+those comparisons. On the subsequent Xbox test BOTH NV12 and RGB produced clean
+pictures. The earlier inference that RGB fixed the problem was not established.
+RGB code/default and its temporary native build workflow are reverted from the
+final implementation. Do not add a slower RGB path as a purported protection fix.
+
+The Apple TV/HDMI 2 corruption is source-dependent and consistent with content
+protection, but actual HDCP state was not read or proven. No secure capture,
+policy change or protection bypass was attempted. A healthy frame counter does
+not establish a valid image. Apple TV remains unresolved; preserve this limit.
+
+Exact Windows dev3 artifact (2db5db4) was compared against the installed EXE,
+worker and native library byte-for-byte, then tested on the owner's unprotected
+Xbox dashboard. Three bounded whole-TV Start/Stop cycles passed: 720p received
+28.61 fps at 120 frames; 1080p received 25.69 fps at 121 frames; 720p received
+28.18 fps at 122 frames. Snapshots from all three cycles were visually clean.
+Each running session had one capture process; every Stop left zero. Quit closed
+host, worker and private ADB ports. These short dashboard runs do not establish
+gameplay cadence, long-term stability, frame uniqueness, HDR fidelity or audio.
+Capture is stopped. Private screenshots/logs stayed local and are not committed.

@@ -22,7 +22,7 @@ static bool source_mapped=false;
 static const char* heap_path(const char* p){if(getenv("SHARP_CACHED") && !strcmp(p,"/dev/dma_heap/mtk_dip_capture_uncached")){fprintf(stderr,"SharpLoop using cached DIP GPU heap\n");return "/dev/dma_heap/mtk_dip_gpu";}return p;}
 extern "C" int open(const char*p,int flags,...){int mode=0;if(flags&O_CREAT){va_list a;va_start(a,flags);mode=va_arg(a,int);va_end(a);}auto real=(int(*)(const char*,int,...))dlsym(RTLD_NEXT,"open");return real(heap_path(p),flags,mode);}
 extern "C" int __open_2(const char*p,int flags){auto real=(int(*)(const char*,int))dlsym(RTLD_NEXT,"__open_2");return real(heap_path(p),flags);}
-extern "C" void* mmap(void*addr,size_t len,int prot,int flags,int fd,off_t off){auto real=(void*(*)(void*,size_t,int,int,int,off_t))dlsym(RTLD_NEXT,"mmap");void*r=real(addr,len,prot,flags,fd,off);if(getenv("SHARP_CACHED")&&!source_mapped&&getenv("SHARP_WIDTH")){size_t pixels=atoi(getenv("SHARP_WIDTH"))*atoi(getenv("SHARP_HEIGHT"));size_t needed=getenv("SHARP_CAPTURE_RGB")?pixels*4:pixels*3/2;if(len>=needed&&len<needed+65536&&r!=MAP_FAILED){source_dma_fd=fd;source_mapped=true;fprintf(stderr,"SharpLoop source map fd=%d len=%u address=%p\n",fd,unsigned(len),r);}}return r;}
+extern "C" void* mmap(void*addr,size_t len,int prot,int flags,int fd,off_t off){auto real=(void*(*)(void*,size_t,int,int,int,off_t))dlsym(RTLD_NEXT,"mmap");void*r=real(addr,len,prot,flags,fd,off);if(getenv("SHARP_CACHED")&&!source_mapped&&getenv("SHARP_WIDTH")){size_t needed=atoi(getenv("SHARP_WIDTH"))*atoi(getenv("SHARP_HEIGHT"))*3/2;if(len>=needed&&len<needed+65536&&r!=MAP_FAILED){source_dma_fd=fd;source_mapped=true;fprintf(stderr,"SharpLoop source map fd=%d len=%u address=%p\n",fd,unsigned(len),r);}}return r;}
 static void sync_source(bool end){if(getenv("SHARP_CACHED") && source_dma_fd>=0){dma_buf_sync sync{};sync.flags=DMA_BUF_SYNC_READ|(end?DMA_BUF_SYNC_END:DMA_BUF_SYNC_START);if(ioctl(source_dma_fd,DMA_BUF_IOCTL_SYNC,&sync))fprintf(stderr,"SharpLoop sync failed errno=%d\n",errno);}}
 static void copy_neon(void* d,const void* s,size_t n){ auto dst=(uint8_t*)d;auto src=(const uint8_t*)s;while(n>=64){uint8x16_t a=vld1q_u8(src),b=vld1q_u8(src+16),c=vld1q_u8(src+32),e=vld1q_u8(src+48);vst1q_u8(dst,a);vst1q_u8(dst+16,b);vst1q_u8(dst+32,c);vst1q_u8(dst+48,e);dst+=64;src+=64;n-=64;}if(n)memcpy(dst,src,n);}
 struct Status { void* p; ~Status() {} };
@@ -119,16 +119,8 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
     if(initial_read)sync_source(true);
     if(!capture_object||streaming||n<20000)return r;
     fprintf(stderr,"SharpLoop raw plane=%p bytes=%u fd=%d\n",b,(unsigned)n,fd);
-    const bool rgb=getenv("SHARP_CAPTURE_RGB")!=nullptr;
-    const int width=getenv("SHARP_WIDTH")?atoi(getenv("SHARP_WIDTH")):0,height=getenv("SHARP_HEIGHT")?atoi(getenv("SHARP_HEIGHT")):0;
-    if(width<=0||height<=0)return r;
-    if(rgb){
-        if(n!=size_t(width)*height*4){fprintf(stderr,"SharpLoop unexpected RGB plane size; refusing loop\n");return r;}
-        plane_y=b;bytes_y=n;
-    }else{
-        if(!plane_y){plane_y=b;bytes_y=n;return r;}
-        if(n*2!=bytes_y){fprintf(stderr,"SharpLoop unexpected plane size; refusing loop\n");return r;}
-    }
+    if(!plane_y){plane_y=b;bytes_y=n;return r;}
+    if(n*2!=bytes_y){fprintf(stderr,"SharpLoop unexpected plane size; refusing loop\n");return r;}
     streaming=true;
     // Return through CaptureCmd's normal close path, releasing its HAL handle.
     // SIGPIPE must become EPIPE so a lost host also reaches that cleanup path.
@@ -138,16 +130,8 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
     auto del=(void(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_delete");
     auto okay=(bool(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_isOk");
     AMediaCodec* codec=nullptr;
-    using ConvertRGB=int(*)(const uint8_t*,int,uint8_t*,int,uint8_t*,int,int,int);
-    ConvertRGB convert_rgb=nullptr;
-    void* yuv_library=nullptr;
     int encoded=0;
     if(getenv("SHARP_CODEC")){
-        if(rgb){
-            yuv_library=dlopen("libyuv.so",RTLD_NOW|RTLD_LOCAL);
-            if(yuv_library)convert_rgb=(ConvertRGB)dlsym(yuv_library,"ARGBToNV12");
-            if(!convert_rgb){fprintf(stderr,"SharpLoop RGB conversion unavailable\n");if(yuv_library)dlclose(yuv_library);return r;}
-        }
         int w=atoi(getenv("SHARP_WIDTH")),h=atoi(getenv("SHARP_HEIGHT"));
         codec=AMediaCodec_createCodecByName("c2.mtk.avc.encoder");
         if(!codec){fprintf(stderr,"SharpLoop encoder unavailable\n");return r;}
@@ -160,12 +144,7 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
         AMediaFormat_setInt32(f,"i-frame-interval",1);AMediaFormat_setInt32(f,"color-format",21);
         // The tested composed-screen (point 10) NV12 output is full range.
         // Leave other capture points unspecified until measured separately.
-        if(rgb){
-            // libyuv ARGBToNV12 emits BT.601 limited-range YUV from BGRA memory.
-            AMediaFormat_setInt32(f,"color-range",2);
-            AMediaFormat_setInt32(f,"color-standard",4);
-            AMediaFormat_setInt32(f,"color-transfer",3);
-        }else if(getenv("SHARP_COLOR_RANGE")&&!strcmp(getenv("SHARP_COLOR_RANGE"),"full"))AMediaFormat_setInt32(f,"color-range",1);
+        if(getenv("SHARP_COLOR_RANGE")&&!strcmp(getenv("SHARP_COLOR_RANGE"),"full"))AMediaFormat_setInt32(f,"color-range",1);
         AMediaFormat_setInt32(f,"profile",1);AMediaFormat_setInt32(f,"max-bframes",0);AMediaFormat_setInt32(f,"bitrate-mode",2);AMediaFormat_setInt32(f,"operating-rate",60);AMediaFormat_setInt32(f,"low-latency",1);AMediaFormat_setInt32(f,"priority",0);AMediaFormat_setInt32(f,"latency",0);
         int ret=AMediaCodec_configure(codec,f,nullptr,nullptr,AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
         fprintf(stderr,"SharpLoop configure encoder=%d %s\n",ret,AMediaFormat_toString(f));
@@ -206,18 +185,13 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
             inputtime+=now()-tick; tick=now();
             size_t capacity=0;uint8_t* data=AMediaCodec_getInputBuffer(codec,index,&capacity);
             maptime+=now()-tick;tick=now();
-            size_t input_bytes=rgb?size_t(width)*height*3/2:bytes_y+n;
-            if(capacity<input_bytes){fprintf(stderr,"SharpLoop short encoder input capacity=%u\n",unsigned(capacity));break;}
-            if(rgb){
-                if(convert_rgb((const uint8_t*)plane_y,width*4,data,width,data+size_t(width)*height,width,width,height)){
-                    fprintf(stderr,"SharpLoop RGB conversion failed\n");break;
-                }
-            }else{copy_neon(data,plane_y,bytes_y);copy_neon(data+bytes_y,b,n);}
+            if(capacity<bytes_y+n){fprintf(stderr,"SharpLoop short encoder input capacity=%u\n",unsigned(capacity));break;}
+            copy_neon(data,plane_y,bytes_y);copy_neon(data+bytes_y,b,n);
             copytime+=now()-tick;tick=now();
-            int code=AMediaCodec_queueInputBuffer(codec,index,0,input_bytes,int64_t((now()-start.tv_sec-start.tv_nsec*1e-9)*1000000),0);
+            int code=AMediaCodec_queueInputBuffer(codec,index,0,bytes_y+n,int64_t((now()-start.tv_sec-start.tv_nsec*1e-9)*1000000),0);
             queuetime+=now()-tick;tick=now();
             if(code!=AMEDIA_OK||!drain(0)){fprintf(stderr,"SharpLoop queue failed %d\n",code);break;}
-        }else if(!fullwrite(out,plane_y,bytes_y)||(!rgb&&!fullwrite(out,b,n)))break;
+        }else if(!fullwrite(out,plane_y,bytes_y)||!fullwrite(out,b,n))break;
         sync_source(true);draintime+=now()-tick;done++;
         if(done%120==0)fprintf(stderr,"SharpLoop progress frames=%d configure_ms=%.2f capture_ms=%.2f sync_ms=%.2f copy_ms=%.2f input_ms=%.2f queue_ms=%.2f drain_ms=%.2f write_ms=%.2f\n",done,settime*1000/done,captime*1000/done,synctime*1000/done,copytime*1000/done,inputtime*1000/done,queuetime*1000/done,draintime*1000/done,stream_write_seconds*1000/done);
     }
@@ -227,7 +201,6 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
         for(int tries=0;tries<20;tries++)if(!drain(100000))break;
         AMediaCodec_stop(codec);AMediaCodec_delete(codec);fprintf(stderr,"SharpLoop encoded frames=%d\n",encoded);
     }
-    if(yuv_library)dlclose(yuv_library);
     clock_gettime(CLOCK_MONOTONIC,&end);
     double elapsed=end.tv_sec-start.tv_sec+(end.tv_nsec-start.tv_nsec)*1e-9;
     fprintf(stderr,"SharpLoop time configure=%.3f capture=%.3f input=%.3f map=%.3f copy=%.3f queue=%.3f drain=%.3f\n",settime,captime,inputtime,maptime,copytime,queuetime,draintime);
