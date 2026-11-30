@@ -21,9 +21,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install official Android NDK r29
-        run: sdkmanager 'ndk;29.0.14206865'
+        run: |
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/android-ndk-r29-linux.zip --output "$RUNNER_TEMP/ndk.zip"
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
       - name: Compile Android clients
-        run: SHARP_NDK="$ANDROID_HOME/ndk/29.0.14206865" python tools/build-native.py
+        run: SHARP_NDK="$RUNNER_TEMP/android-ndk-r29" python tools/build-native.py
       - uses: actions/upload-artifact@v4
         with:
           name: SharpCapture-android-native
