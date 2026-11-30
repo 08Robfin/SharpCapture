@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <errno.h>
+#include <signal.h>
 #include <string.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
@@ -25,6 +26,58 @@ extern "C" void* mmap(void*addr,size_t len,int prot,int flags,int fd,off_t off){
 static void sync_source(bool end){if(getenv("SHARP_CACHED") && source_dma_fd>=0){dma_buf_sync sync{};sync.flags=DMA_BUF_SYNC_READ|(end?DMA_BUF_SYNC_END:DMA_BUF_SYNC_START);if(ioctl(source_dma_fd,DMA_BUF_IOCTL_SYNC,&sync))fprintf(stderr,"SharpLoop sync failed errno=%d\n",errno);}}
 static void copy_neon(void* d,const void* s,size_t n){ auto dst=(uint8_t*)d;auto src=(const uint8_t*)s;while(n>=64){uint8x16_t a=vld1q_u8(src),b=vld1q_u8(src+16),c=vld1q_u8(src+32),e=vld1q_u8(src+48);vst1q_u8(dst,a);vst1q_u8(dst+16,b);vst1q_u8(dst+32,c);vst1q_u8(dst+48,e);dst+=64;src+=64;n-=64;}if(n)memcpy(dst,src,n);}
 struct Status { void* p; ~Status() {} };
+// Keep a separate ordinary interface reference alive for exit-time cleanup.
+// The two-pointer shared_ptr return uses the same nontrivial ARM C++ ABI as
+// the stock NDK client; its control block is retained until process exit.
+struct SharedInterface {void* p;void* control;~SharedInterface(){}};
+static SharedInterface cleanup_interface{};
+static int owned_capture_id=-1;
+static volatile sig_atomic_t stopping=0;
+static void request_stop(int){stopping=1;}
+using CloseFn=Status(*)(void*,int,int*);
+static CloseFn real_close;
+static void close_owned_capture(){
+    if(owned_capture_id<0||!cleanup_interface.p||!real_close)return;
+    auto okay=(bool(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_isOk");
+    auto del=(void(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_delete");
+    int id=owned_capture_id,result=-1;
+    Status s=real_close(cleanup_interface.p,id,&result);
+    bool ok=okay(s.p);del(s.p);
+    fprintf(stderr,"SharpLoop close owned id=%x status=%d result=%d\n",id,ok,result);
+    if(ok&&!result)owned_capture_id=-1;
+}
+extern "C" Status open_capture(void*,int*) asm("_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture4openEPNS3_17CaptureOpenReturnE");
+extern "C" Status open_capture(void* obj,int* result){
+    auto real=(Status(*)(void*,int*))dlsym(RTLD_NEXT,"_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture4openEPNS3_17CaptureOpenReturnE");
+    Status s=real(obj,result);
+    fprintf(stderr,"SharpLoop open return=%x,%x\n",result[0],result[1]);
+    // Only track a successful ID returned to this process by this backend.
+    int id=-1;
+    if(result[0]==0&&(result[1]&0xffffff00)==0x73000000)id=result[1];
+    if(result[1]==0&&(result[0]&0xffffff00)==0x73000000)id=result[0];
+    if(id>=0){
+        auto service=(void*(*)(const char*))dlsym(RTLD_DEFAULT,"AServiceManager_checkService");
+        auto from=(SharedInterface(*)(const void*))dlsym(RTLD_DEFAULT,"_ZN4aidl6vendor8mediatek8hardware7capture8ICapture10fromBinderERKN3ndk10SpAIBinderE");
+        real_close=(CloseFn)dlsym(RTLD_NEXT,"_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture5closeEiPNS3_13CaptureReturnE");
+        if(service&&from&&real_close){
+            void* binder=service("vendor.mediatek.hardware.capture.ICapture/default");
+            if(binder)cleanup_interface=from(&binder);
+            if(cleanup_interface.p){owned_capture_id=id;atexit(close_owned_capture);}
+        }
+        signal(SIGTERM,request_stop);signal(SIGINT,request_stop);signal(SIGPIPE,SIG_IGN);
+    }
+    return s;
+}
+extern "C" Status close_capture(void*,int,int*) asm("_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture5closeEiPNS3_13CaptureReturnE");
+extern "C" Status close_capture(void* obj,int id,int* result){
+    if(!real_close)real_close=(CloseFn)dlsym(RTLD_NEXT,"_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture5closeEiPNS3_13CaptureReturnE");
+    Status s=real_close(obj,id,result);
+    auto okay=(bool(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_isOk");
+    bool ok=okay(s.p);
+    fprintf(stderr,"SharpLoop stock close id=%x status=%d result=%d\n",id,ok,*result);
+    if(ok&&!*result&&id==owned_capture_id)owned_capture_id=-1;
+    return s;
+}
 using CaptureFn=Status(*)(void*,int,int*);
 static CaptureFn original;
 using SetFn=Status(*)(void*,int,const void*,int*);
@@ -40,6 +93,9 @@ static int capture_id;
 static const void* plane_y;
 static size_t bytes_y;
 static bool streaming;
+static double stream_write_seconds=0;
+static uint64_t stream_bytes=0;
+static double monotonic_seconds(){timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return double(t.tv_sec)+t.tv_nsec*1e-9;}
 extern "C" Status capture_once(void*,int,int*) asm("_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture11captureOnceEiPNS3_13CaptureReturnE");
 extern "C" Status capture_once(void* obj,int id,int* result){
     if(!original) original=(CaptureFn)dlsym(RTLD_NEXT,"_ZN4aidl6vendor8mediatek8hardware7capture9BpCapture11captureOnceEiPNS3_13CaptureReturnE");
@@ -51,7 +107,9 @@ extern "C" Status capture_once(void* obj,int id,int* result){
 static bool fullwrite(int fd,const void* p,size_t n){
     auto writefn=(ssize_t(*)(int,const void*,size_t))dlsym(RTLD_NEXT,"write");
     const char* b=(const char*)p;
-    while(n){ssize_t r=writefn(fd,b,n);if(r<0&&errno==EINTR)continue;if(r<=0)return false;b+=r;n-=r;}return true;
+    double begin=monotonic_seconds();bool ok=true;
+    while(n){ssize_t r=writefn(fd,b,n);if(r<0&&errno==EINTR&&!stopping)continue;if(r<=0){ok=false;break;}b+=r;n-=r;stream_bytes+=r;}
+    stream_write_seconds+=monotonic_seconds()-begin;return ok;
 }
 extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
     auto real=(ssize_t(*)(int,const void*,size_t,size_t))dlsym(RTLD_NEXT,"__write_chk");
@@ -64,6 +122,9 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
     if(!plane_y){plane_y=b;bytes_y=n;return r;}
     if(n*2!=bytes_y){fprintf(stderr,"SharpLoop unexpected plane size; refusing loop\n");return r;}
     streaming=true;
+    // Return through CaptureCmd's normal close path, releasing its HAL handle.
+    // SIGPIPE must become EPIPE so a lost host also reaches that cleanup path.
+    signal(SIGTERM,request_stop);signal(SIGINT,request_stop);signal(SIGPIPE,SIG_IGN);
     int frames=getenv("SHARP_FRAMES")?atoi(getenv("SHARP_FRAMES")):1;
     int out=getenv("SHARP_STREAM_FD")?atoi(getenv("SHARP_STREAM_FD")):3;
     auto del=(void(*)(void*))dlsym(RTLD_DEFAULT,"AStatus_delete");
@@ -77,8 +138,13 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
         AMediaFormat* f=AMediaFormat_new();
         AMediaFormat_setString(f,"mime","video/avc");
         AMediaFormat_setInt32(f,"width",w);AMediaFormat_setInt32(f,"height",h);
-        AMediaFormat_setInt32(f,"bitrate",8000000);AMediaFormat_setInt32(f,"frame-rate",getenv("SHARP_FPS")?atoi(getenv("SHARP_FPS")):30);
+        int bitrate=getenv("SHARP_BITRATE")?atoi(getenv("SHARP_BITRATE")):8000000;
+        if(bitrate<100000||bitrate>50000000)bitrate=8000000;
+        AMediaFormat_setInt32(f,"bitrate",bitrate);AMediaFormat_setInt32(f,"frame-rate",getenv("SHARP_FPS")?atoi(getenv("SHARP_FPS")):30);
         AMediaFormat_setInt32(f,"i-frame-interval",1);AMediaFormat_setInt32(f,"color-format",21);
+        // The tested composed-screen (point 10) NV12 output is full range.
+        // Leave other capture points unspecified until measured separately.
+        if(getenv("SHARP_COLOR_RANGE")&&!strcmp(getenv("SHARP_COLOR_RANGE"),"full"))AMediaFormat_setInt32(f,"color-range",1);
         AMediaFormat_setInt32(f,"profile",1);AMediaFormat_setInt32(f,"max-bframes",0);AMediaFormat_setInt32(f,"bitrate-mode",2);AMediaFormat_setInt32(f,"operating-rate",60);AMediaFormat_setInt32(f,"low-latency",1);AMediaFormat_setInt32(f,"priority",0);AMediaFormat_setInt32(f,"latency",0);
         int ret=AMediaCodec_configure(codec,f,nullptr,nullptr,AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
         fprintf(stderr,"SharpLoop configure encoder=%d %s\n",ret,AMediaFormat_toString(f));
@@ -102,11 +168,17 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
             if(bi.flags&AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)return false;
         }
     };
-    auto now=[](){timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return double(t.tv_sec)+t.tv_nsec*1e-9;}; double captime=0,inputtime=0,copytime=0,maptime=0,queuetime=0,draintime=0;
+    auto now=monotonic_seconds;double captime=0,settime=0,synctime=0,inputtime=0,copytime=0,maptime=0,queuetime=0,draintime=0;
+    bool trace_ids=getenv("SHARP_FRAME_IDS")&&getenv("SHARP_WIDTH")&&atoi(getenv("SHARP_WIDTH"))==1920;
     struct timespec start,end;clock_gettime(CLOCK_MONOTONIC,&start);int done=0;
-    for(int i=0;i<frames;i++){
-        double tick=now(); if(i){int result=-1; if(original_set && saved_info){Status c=original_set(capture_object,capture_id,saved_info,&result);bool ok=okay(c.p);del(c.p);if(!ok||result){fprintf(stderr,"SharpLoop configure failed %d\n",result);break;}} Status s=original(capture_object,capture_id,&result);bool ok=okay(s.p);del(s.p);s.p=nullptr;if(!ok||result){fprintf(stderr,"SharpLoop capture failed %d\n",result);break;}}
-        captime+=now()-tick;sync_source(false);
+    for(int i=0;i<frames&&!stopping;i++){
+        double tick=now(); if(i){int result=-1; if(original_set && saved_info){Status c=original_set(capture_object,capture_id,saved_info,&result);bool ok=okay(c.p);del(c.p);if(!ok||result){fprintf(stderr,"SharpLoop configure failed %d\n",result);break;}} settime+=now()-tick;tick=now();Status s=original(capture_object,capture_id,&result);bool ok=okay(s.p);del(s.p);s.p=nullptr;if(!ok||result){fprintf(stderr,"SharpLoop capture failed %d\n",result);break;}}
+        captime+=now()-tick;tick=now();sync_source(false);synctime+=now()-tick;
+        if(trace_ids&&bytes_y>=1920*64){
+            unsigned id=0;bool valid=true;const uint8_t* y=(const uint8_t*)plane_y;
+            for(int bit=0;bit<16;bit++){unsigned value=y[32*1920+bit*40+20];if(value>64&&value<192)valid=false;if(value>=128)id|=1u<<bit;}
+            if(valid)fprintf(stderr,"SharpLoop frame_id=%u index=%d\n",id,i);
+        }
         if(codec){
             tick=now(); ssize_t index=AMediaCodec_dequeueInputBuffer(codec,1000000);
             if(index<0){fprintf(stderr,"SharpLoop no encoder input %d\n",int(index));break;}
@@ -121,7 +193,7 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
             if(code!=AMEDIA_OK||!drain(0)){fprintf(stderr,"SharpLoop queue failed %d\n",code);break;}
         }else if(!fullwrite(out,plane_y,bytes_y)||!fullwrite(out,b,n))break;
         sync_source(true);draintime+=now()-tick;done++;
-        if(done%120==0)fprintf(stderr,"SharpLoop progress frames=%d capture_ms=%.2f copy_ms=%.2f input_ms=%.2f queue_ms=%.2f drain_ms=%.2f\n",done,captime*1000/done,copytime*1000/done,inputtime*1000/done,queuetime*1000/done,draintime*1000/done);
+        if(done%120==0)fprintf(stderr,"SharpLoop progress frames=%d configure_ms=%.2f capture_ms=%.2f sync_ms=%.2f copy_ms=%.2f input_ms=%.2f queue_ms=%.2f drain_ms=%.2f write_ms=%.2f\n",done,settime*1000/done,captime*1000/done,synctime*1000/done,copytime*1000/done,inputtime*1000/done,queuetime*1000/done,draintime*1000/done,stream_write_seconds*1000/done);
     }
     if(codec){
         ssize_t index=AMediaCodec_dequeueInputBuffer(codec,1000000);
@@ -131,7 +203,8 @@ extern "C" ssize_t __write_chk(int fd,const void* b,size_t n,size_t cap){
     }
     clock_gettime(CLOCK_MONOTONIC,&end);
     double elapsed=end.tv_sec-start.tv_sec+(end.tv_nsec-start.tv_nsec)*1e-9;
-    fprintf(stderr,"SharpLoop time capture=%.3f input=%.3f map=%.3f copy=%.3f queue=%.3f drain=%.3f\n",captime,inputtime,maptime,copytime,queuetime,draintime);
+    fprintf(stderr,"SharpLoop time configure=%.3f capture=%.3f input=%.3f map=%.3f copy=%.3f queue=%.3f drain=%.3f\n",settime,captime,inputtime,maptime,copytime,queuetime,draintime);
     fprintf(stderr,"SharpLoop frames=%d seconds=%.3f fps=%.3f\n",done,elapsed,done/elapsed);
+    fprintf(stderr,"SharpLoop output bytes=%llu write_seconds=%.3f sync_seconds=%.3f\n",(unsigned long long)stream_bytes,stream_write_seconds,synctime);
     return r;
 }

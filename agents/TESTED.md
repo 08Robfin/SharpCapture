@@ -55,3 +55,52 @@ Windows connected with the Mac capture host and Mac ADB server completely stoppe
 Fix: graceful worker shutdown over loopback HTTP, session-scoped direct TV cleanup as fallback, Windows worker child-tree termination, and an owned-session recovery record. Preview timestamps are regenerated monotonically without adding/dropping frames. A stopped stream no longer displays stale FPS.
 
 Validation: seven unit/HTTP/cleanup tests passed. The real-TV test completed three Start/Stop cycles at25.7–28.5fps and verified zero capture processes after every Stop. The host media self-test converted all12synthetic H.264 frames into12JPEGs. Windows packaged tests must pass before distributing the replacement.
+
+
+## 2026-11-30 Windows alpha.2 continuation
+
+The owner explicitly requested publishing a working Windows update on GitHub,
+prioritizing reliable shutdown and deferring 60 fps. They requested one EXE with
+an ordinary native Windows status window, running text and Exit. The standard
+Windows titlebar close button must stop everything too; no separate stop EXE.
+
+Implemented: corrected private ADB local socket; Windows child-process Job
+ownership; graceful owned TV capture/audio cleanup; browser leases and shutdown
+recovery guard; native capture SIGTERM/EPIPE handling and normal capture-handle
+release; guided pairing; neutral utility interface; whole-TV full-range video
+metadata; binary shell-v2 transport; stereo extraction on the TV audio client.
+Windows now uses PyInstaller windowed mode and a small Win32 status window.
+Titlebar close and Exit share normal shutdown; browser Quit closes that window.
+
+Validation before the final GUI/package change: 20 alternating short 720p/1080p
+Start/Stop cycles passed, reused the same freed TV capture handle and left zero
+capture processes after every Stop. Previous static 15-second packaged runs
+were approximately 30 fps. Isolated moving-content encoding over shell-v2
+improved approximately 12.4 to 25.8 fps at the same 8 Mbps versus exec-out.
+This is not a measured final-package gameplay result or a 60 fps claim.
+Full-range SDR comparison improved neutral-patch error; HDR remains unverified.
+The latest stereo transport change still needs live audible-content validation.
+
+Final alpha.2 Windows package: 13 unit/HTTP tests and bundled dependency, HTTP,
+worker import, media conversion and ADB smoke tests passed. Real packaged Win32
+X, Exit, browser Quit, forced termination and last-tab close each removed the
+window, host listener and private ADB daemon. Reload/second-tab survival passed.
+The reusable packaged regression is tools/check-windows-runtime.py and runs in
+Windows CI. No separate Close.cmd is packaged.
+
+IMPORTANT HARDWARE BLOCKER: later TV tests encountered a filesystem hang before
+capture started. mkdir and directory listing in /data/local/tmp block; ps showed
+app-owned commands waiting in f2fs_mkdir/lookup_slow and the F2FS checkpoint task
+in D state. Simple shell commands and network still respond; reported state is
+Dreaming. adb reboot, svc power reboot and shell reboot did not complete;
+sys.powerctl reported a pending normal reboot. The precise trigger is unknown;
+the failure appeared during this session's experiments. The owner said nobody
+is home to power-cycle the TV. Do not claim the final alpha.2 package has passed
+a fresh live capture test. No root/SELinux/firmware changes or forced kernel
+reboot were attempted. Do not keep launching more blocked filesystem commands.
+A physical power cycle and renewed wireless-debug port discovery are needed.
+
+60 fps experiments are paused. Raw video-only parallel capture approached
+57 distinct source pictures/s, but the shared-ring encoding prototype did not
+achieve 60 fps. No prototype or copied proprietary vendor binaries is included
+in the repository or release. Main interface remains limited to 30 fps.

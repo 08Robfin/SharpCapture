@@ -15,7 +15,7 @@ Capture your Google TV over the network. View the entire TV screen or an HDMI in
 
 ## Downloads
 
-Download the **[v0.1.0-alpha.1 prerelease](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.1)**. This is an early test build; stable v0.1.0 is reserved for a verified release.
+Download the **[v0.1.0-alpha.2 Windows prerelease](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.2)**. This is an early test build; stable v0.1.0 is reserved for a verified release. Mac downloads remain available in [alpha.1](https://github.com/08Robfin/SharpCapture/releases/tag/v0.1.0-alpha.1); the Windows lifecycle fixes below were tested on Windows.
 
 Use the app ZIP under **Assets**, not GitHub’s source-code archives. Extract it once and open the app.
 
@@ -27,7 +27,9 @@ Use the app ZIP under **Assets**, not GitHub’s source-code archives. Extract i
 
 Extract the ZIP, then open **SharpCapture.app** on Mac or **SharpCapture.exe** on Windows. Keep the extracted Windows folder together. The app opens its interface in your browser at `http://127.0.0.1:8766`.
 
-Python, ADB and FFmpeg are included in packaged downloads. Preview builds are unsigned and macOS builds are not notarized. Windows builds receive automated smoke tests; live capture has currently been tested only from macOS.
+On Windows, the same EXE also opens a small **SharpCapture is running** window. Its normal Windows close button and its **Exit** button both stop the app and its ADB process. There is no separate stop executable.
+
+Python, ADB and FFmpeg are included in packaged downloads. Preview builds are unsigned and macOS builds are not notarized. Windows has also been tested live with the TV, including repeated Start/Stop and process cleanup.
 
 ## Connect your TV
 
@@ -35,9 +37,9 @@ Python, ADB and FFmpeg are included in packaged downloads. Preview builds are un
 
 1. Connect the TV and computer to the same network.
 2. Enable **Developer options** on the TV: open its system information page and select **Android TV OS build** seven times. Then enable **Wireless debugging** in Developer options.
-3. Open SharpCapture and expand **TV connection & setup**.
-4. On the TV, select **Pair device with pairing code**. Enter that dialog’s address and six-digit code in SharpCapture, then click **Pair TV**.
-5. Close the TV’s pairing dialog. Enter the address from the main **Wireless debugging** page in SharpCapture’s connection field.
+3. Open SharpCapture and click **TV connection** to follow the setup steps.
+4. On the TV, select **Pair device with pairing code**. Enter that dialog’s address and six-digit code when prompted in SharpCapture.
+5. Close the TV’s pairing dialog. Enter the address from the main **Wireless debugging** page to connect. If this computer is already paired, use the setup shortcut to enter only the connection address.
 
 > The pairing port and connection port are different. Use the pairing dialog’s port only for pairing. The TV may change these ports after a restart.
 
@@ -47,7 +49,7 @@ Choose **Whole TV screen**, **720p** and **30 fps**, then click **Start capture*
 
 For another input, select an HDMI port and click **Apply changes**. **Show selected HDMI on TV** also switches the TV’s displayed input. Whole TV mode follows whichever screen is currently visible on the TV.
 
-Each computer must pair once. After that, open SharpCapture on that computer and start capture. Nothing needs to be launched manually on the TV; it only needs to be on, reachable and available over Wireless debugging. Press **Stop** to end capture. Closing the browser tab alone leaves the desktop host running.
+Each computer must pair once. After that, open SharpCapture on that computer and start capture. Nothing needs to be launched manually on the TV; it only needs to be on, reachable and available over Wireless debugging. Press **Stop** to end capture. **Quit** closes the host and its capture processes. Closing the last interface tab also closes the host after an eight-second grace period; reloading or keeping another tab open preserves it. If a browser crashes without sending its close notification, cleanup takes up to 90 seconds. The developer option `--no-browser` keeps the host running until explicitly stopped.
 
 ## Compatibility
 
@@ -57,7 +59,7 @@ Each computer must pair once. After that, open SharpCapture on that computer and
 | Vendor libraries | 32-bit ARM MediaTek capture interface |
 | Video source | Xbox on HDMI 3; TV menus and overlays |
 | TV audio output | eARC → Apple TV → HomePods |
-| Capture host | Apple Silicon Mac |
+| Capture host | Windows 11 x64; Apple Silicon Mac |
 
 Google TV does not expose a standard HDMI capture API. SharpCapture currently uses a MediaTek-specific backend, so installing it on another Google TV does **not** guarantee capture will work. Other models may need different capture, audio and input mappings.
 

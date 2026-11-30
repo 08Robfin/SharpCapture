@@ -28,7 +28,9 @@ export SHARP_NDK=/path/to/android-ndk-r29
 sh tools/build-native.sh
 ```
 
-The script builds `assets/libsharp_loop.so` and `assets/sharp_audio`, then refreshes their base64 representations. Building on Windows requires invoking equivalent compiler commands from the NDK’s Windows toolchain; the shell script is for Mac/Linux. No Java SDK, Gradle, APK or TV root is needed.
+The script builds `assets/libsharp_loop.so` and `assets/sharp_audio`, then refreshes their base64 representations. The cross-platform equivalent is `python tools/build-native.py` with the same `SHARP_NDK` setting; this also supports the Windows NDK toolchain. No Java SDK, Gradle, APK or TV root is needed.
+
+On Windows, run `python tools/check-windows-runtime.py` after building to exercise the packaged native titlebar close, Exit, browser Quit, forced termination and last-tab close. It starts an isolated state directory and tests the private ADB daemon over loopback; no TV is required. Stop other SharpCapture instances first. These process-lifetime checks do not replace live capture validation.
 
 ## Release downloads
 

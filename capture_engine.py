@@ -4,6 +4,7 @@ Requires Python 3, adb, ffmpeg and the adjacent libsharp_loop.so.
 No APK, root, or TV setting changes. Tested on Sharp MT5896 Android 14.
 """
 from media_pipeline import preview_command
+from desktop_lifecycle import session_cleanup_command,own_windows_children
 import argparse, re, collections, http.server, json, os, pathlib, shutil, signal, subprocess, threading, time, uuid
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--session',help='Unique session path owned by the desktop host')
@@ -14,6 +15,7 @@ p.add_argument('--device',required=True); p.add_argument('--hdmi',type=int,choic
 p.add_argument('--width',type=int,default=1280); p.add_argument('--height',type=int,default=720)
 p.add_argument('--port',type=int,default=8765); p.add_argument('--bind',default='127.0.0.1')
 p.add_argument('--mode',choices=['native','snapshot'],default='native')
+p.add_argument('--transport',choices=['shell-v2','exec-out'],default='shell-v2',help='Binary non-PTY shell transport; exec-out is retained for comparison')
 p.add_argument('--duration',type=int,default=600,help='Stop after this many seconds; 0 means unlimited')
 a=p.parse_args()
 if a.width<176 or a.height<144 or a.width>1920 or a.height>1080 or a.width%2 or a.height%2: p.error('Use even dimensions between 176x144 and 1920x1080')
@@ -24,24 +26,31 @@ remote=a.session or '/data/local/tmp/sharpcapture-'+uuid.uuid4().hex[:12]
 framebytes=a.width*a.height*3//2
 source_args='-p 10' if a.source=='tv' else f'-E 0 -P {a.hdmi} -p 2'
 point=10 if a.source=='tv' else 0
-cv=threading.Condition(); stop=threading.Event(); latest=b''; count=0; arrivals=collections.deque(maxlen=60); error=''; started=time.monotonic(); procs=[]
+cv=threading.Condition(); stop=threading.Event(); latest=b''; count=0; arrivals=collections.deque(maxlen=60); error=''; started=time.monotonic(); procs=[]; remote_stopped=False
+stop_lock=threading.Lock()
 def status():
     with cv:
         fps=(len(arrivals)-1)/(arrivals[-1]-arrivals[0]) if len(arrivals)>1 else 0
         return dict(session=remote,source=a.source,frames=count,fps=round(fps,2),width=a.width,height=a.height,hdmi=a.hdmi,age=round(time.monotonic()-arrivals[-1],2) if arrivals else None,stopped=stop.is_set(),error=error)
 def cleanup_remote():
     # Match the unique session path before terminating any remote process.
-    cmd=f'd={remote}; if test -f "$d/capture.pid"; then p=$(cat "$d/capture.pid"); case "$p" in *[!0-9]*|"") ;; *) exe=$(readlink /proc/$p/exe); if test "$exe" = "$d/CaptureCmd.bin"; then kill "$p" 2>/dev/null; fi;; esac; fi'
-    try:subprocess.run([adb,'-s',a.device,'shell',cmd],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    global remote_stopped
+    cmd=session_cleanup_command(remote)
+    try:
+        result=subprocess.run([adb,'-s',a.device,'shell',cmd],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        remote_stopped=result.returncode==0
     except Exception:pass
 
 def stop_capture():
-    if stop.is_set(): return
-    stop.set()
-    cleanup_remote()
-    for proc in procs:
-        if proc.poll() is None: proc.terminate()
-    with cv: cv.notify_all()
+    with stop_lock:
+        if stop.is_set(): return
+        stop.set()
+        # Unblock the media pipes before waiting for the TV. The native
+        # adapter handles EPIPE and SIGTERM by closing its own HAL handle.
+        for proc in procs:
+            if proc.poll() is None: proc.terminate()
+        cleanup_remote()
+        with cv: cv.notify_all()
 def capture():
     global latest,count,error
     # stdin must be /dev/null: otherwise fd 0 is an adbd socket rejected by the vendor HAL.
@@ -62,7 +71,7 @@ def capture():
             error=str(e);stop_capture();return
         cmd=(f'd={remote}; '
              'cat /vendor/bin/CaptureCmd.bin >"$d/CaptureCmd.bin" && chmod 700 "$d/CaptureCmd.bin" || exit 2; '
-             f'{"SHARP_CACHED=1 " if a.memory=="cached" else ""}SHARP_FPS={a.fps} SHARP_CODEC=h264 SHARP_WIDTH={a.width} SHARP_HEIGHT={a.height} SHARP_FRAMES=1000000 SHARP_STREAM_FD=3 '
+             f'{"SHARP_CACHED=1 " if a.memory=="cached" else ""}{"SHARP_COLOR_RANGE=full " if a.source=="tv" else ""}SHARP_FPS={a.fps} SHARP_CODEC=h264 SHARP_WIDTH={a.width} SHARP_HEIGHT={a.height} SHARP_FRAMES=1000000 SHARP_STREAM_FD=3 '
              f'LD_LIBRARY_PATH=/vendor/lib:/system/lib LD_PRELOAD="$d/libsharp_loop.so" '
              f'"$d/CaptureCmd.bin" -m 0 {source_args} -f 11 -O {a.width},{a.height} -S 0 -d "$d" '
              '3>&1 </dev/null >/dev/null 2>"$d/native.log" & capture_pid=$!; echo "$capture_pid" >"$d/capture.pid"; wait "$capture_pid"; result=$?; exit $result')
@@ -75,7 +84,8 @@ def capture():
             input_args=['-flags','low_delay','-probesize','32','-analyzeduration','0','-f','h264'] if a.mode=='native' else ['-f','rawvideo','-pixel_format','nv12','-video_size',f'{a.width}x{a.height}','-framerate','4']
             enc=subprocess.Popen(preview_command(ffmpeg,input_args),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log)
             procs.append(enc)
-            cap=subprocess.Popen([adb,'-s',a.device,'exec-out',cmd],stdout=enc.stdin,stderr=log)
+            transport=['shell','-T'] if a.transport=='shell-v2' else ['exec-out']
+            cap=subprocess.Popen([adb,'-s',a.device,*transport,cmd],stdin=subprocess.DEVNULL,stdout=enc.stdin,stderr=log)
             procs.append(cap); enc.stdin.close()
             buf=b''
             while not stop.is_set():
@@ -101,13 +111,15 @@ def capture():
             try:
                 with logpath.open('rb') as diagnostics:
                     diagnostics.seek(session_log_offset);detail=diagnostics.read()[-8000:].decode('utf-8','replace')
-                if 'start encoder=1100' in detail:error='TV encoder resources are exhausted. Stop other capture sessions and retry.'
+                if 'SharpLoop open return=ffffffff' in detail:error='The TV has no free capture handles. Stop other capture apps. If this persists, restart the TV.'
+                elif 'start encoder=1100' in detail:error='TV encoder resources are exhausted. Stop other capture sessions and retry.'
                 else:
                     lines=[line for line in detail.splitlines() if 'Error' in line or 'failed' in line or 'capture failed' in line]
                     if lines:error='Capture failed: '+ '; '.join(lines[-3:])
             except Exception:pass
         # Delete only this session's randomly named scratch directory.
-        try: subprocess.run([adb,'-s',a.device,'shell',f'rm -rf {remote}'],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            if remote_stopped:subprocess.run([adb,'-s',a.device,'shell',f'rm -rf {remote}'],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         except Exception: pass
 HTML='''<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sharp HDMI preview</title><style>body{margin:0;background:#101114;color:#eee;font:15px system-ui}header{display:flex;align-items:center;gap:16px;padding:14px 24px}h1{font-size:18px;margin:0}button{background:#30343e;color:white;border:0;border-radius:7px;padding:8px 14px;cursor:pointer}#screen{display:block;width:100%;height:calc(100vh - 62px);object-fit:contain}small{color:#aab0bd}#state{margin-left:auto}</style><header><h1>Sharp · HDMI preview</h1><small>Experimental · video only</small><span id="state">Connecting…</span><button onclick="document.querySelector('#screen').requestFullscreen()">Full screen</button><button onclick="fetch('/stop',{method:'POST'})">Stop</button></header><img id="screen" src="/stream.mjpg"><script>setInterval(async()=>{let s=await(await fetch('/status')).json();document.querySelector('#state').textContent=s.error||(s.stopped?'Stopped':`${s.source==='tv'?'TV screen':'HDMI '+s.hdmi} · ${s.width} × ${s.height} · ${s.fps} fps`)+(s.age>2?' · Waiting for a frame':'')},1000)</script></html>'''
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -143,12 +155,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if a.session and self.headers.get('X-SharpCapture-Session')!=a.session:self.send_error(403);return
         origin=self.headers.get('Origin')
         if origin and origin!=f'http://{self.headers.get("Host")}': self.send_error(403);return
-        stop_capture();self.send_response(204);self.end_headers()
+        stop_capture();capture_thread.join(timeout=5)
+        self.send_response(204);self.end_headers()
 def shutdown_signal(signum,frame):
     raise KeyboardInterrupt
 signal.signal(signal.SIGTERM,shutdown_signal)
 server=http.server.ThreadingHTTPServer((a.bind,a.port),Handler)
-threading.Thread(target=capture,daemon=True).start()
+server.daemon_threads=True
+windows_ownership=own_windows_children(stop_capture)
+capture_thread=threading.Thread(target=capture,daemon=True);capture_thread.start()
 if a.duration: timer=threading.Timer(a.duration,stop_capture);timer.daemon=True;timer.start()
 print(f'Preview: http://{a.bind}:{a.port} | Source {a.source} | {a.width}x{a.height} | Ctrl+C to exit',flush=True)
 try: server.serve_forever()
