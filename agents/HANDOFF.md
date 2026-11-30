@@ -1,51 +1,336 @@
-# Engineering handoff
+# SharpCapture — continuation handoff
 
-## Project intent
+Updated 2026-11-30 (Europe/Oslo). Read this before touching the application. This supersedes earlier optimistic summaries in TESTED.md, old release notes, and the public README where they disagree with the latest reports below.
 
-A local Mac/Windows app that treats a Google TV as a network capture source. Whole-TV composition and per-HDMI capture, real game audio, simple setup and packaged dependencies. The implementation started on a Sharp MediaTek MT5896/MT9676 Android14 TV with32-bit ARM vendor libraries. Other models are untested. Contributions for additional backends are welcome.
+## 1. Current task and product requirements
 
-The next performance target is stable1080p60. It has NOT been achieved. Do not claim a hardware limit without evidence. Keep the regular interface at the verified30fps setting until a new capture path is measured. The UI currently disables60fps; engine-only SHARP_FPS can request60 for experiments.
+SharpCapture is intended to let a Mac or Windows PC use a Google TV as a network capture source, without an external capture card. It should provide whole-TV capture, including Android menus/overlays, and optionally direct capture of HDMI 1–4, with real source audio.
 
-## Code map
+**The main current goal is stable 1920×1080 at 60 distinct frames per second, with no visible jitter, stutter, freezing or interruptions. This has NOT been achieved.** A configured encoder rate, a 60 Hz HDMI signal, a 60 fps browser canvas, duplicated frames, or a zero queue-underrun counter does not satisfy that goal.
 
-- `app.py`: local HTTP host on8766, source/pairing API, capture worker management, unique audio staging directory, input switching, saved settings, bounded recovery.
-- `capture_engine.py`: separate worker on18765, unique remote capture staging, native H.264 -> host FFmpeg -> JPEG stream/status.
-- `native/native_loop.cpp`: process-local adapter loaded into an unmodified copy of the TV's CaptureCmd; cached capture allocation, repeated synchronous capture, H.264 encoding.
-- `native/audio_record.cpp`: AAudio digital loopback with pre/post-start device-ID checks. First2of10channels are the tested stereo source.
-- `viewer.html`: canvas JPEG queue, adaptive pacing, optional Web AudioPCM scheduling, setup and source controls.
-- `tools/build.py`: platform-native PyInstaller package, Google platform-tools download, imageio-ffmpeg binary, notices and hash manifest.
-- `.github/workflows/build.yml`: ARM Mac, Intel Mac and x64 Windows build matrix. The workflow only uploads development artifacts. Release publication and version tagging require explicit project-owner approval.
+The immediate prerequisite is a working, repeatable Windows application. Windows was the last priority; Mac work was explicitly deferred. Do not restart a broad UI redesign, packaging rewrite, or investigation before understanding the current failures.
 
-## Session rules and discoveries
+### Latest reports — do not mark these resolved
 
-Always select a paired ADB device explicitly; duplicate mDNS entries can exist. The active connection address is local state and must not be hard-coded in published code. Pairing and connection ports differ and can change after reboot.
+1. Starting the Windows app and closing its CMD/console does not fully close it. Background processes remain, including adb.exe. This also locks the installation folder and prevents deletion.
+2. The newer version with a Quit control was reported to no longer stream. A subsequent explicit startup error was: `cannot start server on remote host ... cannot connect to daemon at tcp:127.0.0.1:15037 ... actively refused ... (10061)`.
+3. A fresh Windows build initially worked, but after **Stop → Start** it stopped working. Capture retries then failed. This is an important reproduction, not simply a pairing problem.
+4. Windows sometimes showed approximately 15 fps. Later it showed about 1 fps, but `/api/status` actually reported zero frames, stopped=true, and three exhausted recovery attempts. The displayed rate was stale, not a functioning 1 fps stream.
+5. The stream looked **darker and much more saturated than the TV**. This color mismatch was newly reported and has not been investigated or fixed.
+6. Opening SharpCapture on Mac appeared to do nothing. A background host already occupied the interface port during investigation; a second-instance reopening change was added, but a general Mac launch fix was not established through a fresh packaged live test.
 
-Physical HDMI3 is AndroidHW4 on the tested TV. PhysicalHDMI2/AppleTV isHW3. Earlier investigation incorrectly equatedHW3withHDMI3, causing unwanted input switches. Current code uses physicalport+1 and must be generalized for other backends.
+### Required shutdown experience
 
-Original CaptureCmd failed because stdin was an adbd socket descriptor rejected during vendor Binder transfer. Redirect stdin from/dev/null. Continuous callback transfer also encountered SELinux denial. Do not alter policy. The adapter repeats normal synchronous calls instead.
+The owner does **not** want a separate file/script for quitting. A `Close SharpCapture.cmd` helper was added during troubleshooting; that is not the desired final product behavior.
 
-`setCaptureInfo` must precede each `captureOnce`. The32-bit C++ Binder status return ABI uses a nontrivial status object; preserve its ownership/destructor semantics. The stock executable is copied into a session directory to obtain the required vendor linker namespace; it is neither modified nor redistributed.
+The requested experience is: when the browser tab and CMD/app window are closed, **everything is closed**. There must be no ongoing stream, TV capture, recording, background SharpCapture worker, orphan FFmpeg process, or app-owned ADB server left running. Closing the console must not strand a browser-connected host or its children. Closing the last app tab should not silently leave capture running indefinitely.
 
-Stock uncached capture memory was the main initial CPU-copy bottleneck. Replacing only the process's `/dev/dma_heap/mtk_dip_capture_uncached` allocation with normal `/dev/dma_heap/mtk_dip_gpu`, plus DMA-BUF CPU read synchronization, reduced720pcopy40ms->~1ms. Generic mtk_system was rejected. Other accepted heaps were not all visually validated. Heap substitution is experimental and firmware-specific.
+Handle reloads and multiple app tabs deliberately. A page reload or a briefly lost browser connection must not randomly terminate capture. A bounded last-viewer heartbeat/grace period is one possible design, but it has not been implemented. Do not claim that the current pagehide listener provides full shutdown: it only aborts audio.
 
-## Audio constraints
+The owner wants to download, extract once, open an EXE/app, and use the interface. No long terminal setup, no manual worker cleanup, and no separate quit utility as a requirement.
 
-Keep the established TV sound route: eARC -> AppleTV -> HomePods. No speaker-route change was needed for the successful sample. Earlier output/playback/echo tests returned zero; the exact source/format dependence remains unresolved. During an installed-game menu, loopback device4 produced actual game stereo, confirmed by listening. Android's input privacy indicator alone does not identify which physical source is being captured.
+## 2. Where the project is
 
-Device2isBuilt-InMic,4isLoopBackIn,3isEchoReference on this TV. Never silently substitute a microphone. Other TV models need their own verified mapping. The successful source was48kHzPCM16tenchannels, with sound in0/1and zero in2–9. Existing HomePod playback stayed active.
+Repository: https://github.com/08Robfin/SharpCapture
 
-## Reliability fixes and remaining work
+Published prereleases:
 
-A source-switch bug terminated the host worker without stopping remote CaptureCmd, leaving competing sessions. It produced~14fps and restart failures despite ADB staying connected. Fixed by remote capture.pid, unique executable-path verification, SIGTERM handling and explicit cleanup. RepeatedTV->HDMI3->TV switches left one capture. Retest this after any lifecycle change.
+- `v0.1.0-alpha.1`: fixed the initial Windows UTF-8 page-loading crash.
+- `v0.1.0-alpha.2`: Windows-focused lifecycle/timestamp attempt, published with a Windows ZIP. Its tag points at commit `1e3b9e022db9f4efec35a01d164627358433aff6` as observed on the release page.
+- Stable `v0.1.0` is not an approved finished release. There was also an unpublished older draft with that version name; do not confuse a draft with a shipped release.
 
-The capture worker now retrieves native diagnostics separately before deleting its directory. Do not append diagnostic text to the H.264 stdout channel. The manager retries up to3times when capture ends/stalls, with backoff; Stop cancels recovery. Recovery was added after the initial manual switch fix and needs more failure-injection validation. Audio must be enabled again after a source change/recovery; automatic audio resumption is not implemented.
+Alpha releases were explicitly authorized. Do not publish a stable release or call the app working merely because CI succeeds. Release assets should be the direct application ZIPs, not the outer ZIP automatically added by GitHub Actions. GitHub also automatically lists source-code archives; those are not the desktop downloads.
 
-The UI interruption counter only counts empty queues. A zero count can coexist with duplicate frames, uneven cadence or delayed playback. Whole-TV frame rate falls while Android menus are active. Current performance is not a universal30fpsguarantee.
+The current build workflow uploads artifacts and does not automatically publish a release. Read the current repository state before preparing any new tag.
 
-Remaining priorities: explain and eliminate session ends; measure frame uniqueness/cadence/latency; isolate1080pcapture/copy/encode/network costs; evaluate a legitimate asynchronous or native-buffer path; improve menu-transition pacing; validate actual Windows capture; signed/notarized distribution; broader TV backends.
+### Local workspace from the original session
 
-## Validation
+Source project:
 
-Run `python -m unittest discover -s tests -v`, native rebuild after C++changes, `python tools/build.py` on each host target. The package self-test checks assets/dependencies, and the packaged worker--help checks dynamic imports. CI smoke tests are not live-TV tests.
+`/Users/robinfinnestad/Documents/Codex/2026-11-29/files-pasted-by-the-user-project/outputs/SharpCapture/`
 
-For hardware testing, use an installed game/menu with sound, not paid cloud-game time. Keep one capture active. Observe actual source, unique process count, frame arrivals and native stage timings. Compare visibly changing frames; raw hashes of compressed images alone do not prove motion. Test source switching and Stop, then verify no session executable remains. Keep performance logs local and summarize nonprivate results inTESTED.md.
+Intermediate scripts, captures, disassemblies and logs:
+
+`/Users/robinfinnestad/Documents/Codex/2026-11-29/files-pasted-by-the-user-project/work/sharp-capture/`
+
+An older source copy was saved under:
+
+`/Users/robinfinnestad/Desktop/SharpCapture/project/SharpCapture/`
+
+That Desktop copy, source ZIPs and previously downloaded binaries can be stale. Do not assume they match current source or a release tag.
+
+The NDK used locally was under:
+
+`/Users/robinfinnestad/Desktop/SharpCapture/tools/android-ndk-r29/`
+
+These are original-machine paths, not application runtime dependencies. A clone on another computer should use its own workspace and build environment.
+
+## 3. Important local-only change after alpha.2
+
+The last diagnosis found an actual ADB startup configuration error introduced in alpha.2:
+
+```python
+# Shipped alpha.2 setting — ADB treats this as a remote server.
+os.environ['ADB_SERVER_SOCKET'] = 'tcp:127.0.0.1:15037'
+
+# Corrected in local source only during the last attempt.
+os.environ['ADB_SERVER_SOCKET'] = 'tcp:15037'
+```
+
+The local socket specification `tcp:15037` was tested on the Mac with the bundled ADB: start-server succeeded, devices returned, and kill-server succeeded. This was **not a Windows packaged/live validation**.
+
+Local `tools/build.py` was also changed to explicitly run ADB start-server and kill-server with `ADB_SERVER_SOCKET=tcp:15037` during packaging, so a subsequent Windows build would exercise this failure mode.
+
+**No replacement build was completed or published after those two local edits in the recorded session.** If working from GitHub alone, inspect app.py and tools/build.py: the local correction may be absent. Do not send alpha.2 again and describe it as containing this correction.
+
+There is no alpha.3 known to have been published in this handoff. Verify actual repository/release state rather than inventing a later version.
+
+## 4. Hardware and connection facts
+
+Development used one Sharp 4K Google TV, MediaTek MT5896 / MT9676, Android 14. Its relevant vendor capture libraries and CaptureCmd are **32-bit ARM**, despite the chipset’s broader capabilities. No other TV model has been validated. The public project is intended for Google TVs, with an explicit current Sharp/MediaTek-specific backend; pull requests and compatibility contributions are welcome.
+
+Source: Xbox on physical HDMI 3. Apple TV is on physical HDMI 2. Sound route: **TV eARC → Apple TV → HomePods**. Preserve that route; real game audio was captured without switching to TV speakers.
+
+Verified mapping on this TV:
+
+| Physical port | Android passthrough hardware ID |
+| --- | --- |
+| HDMI 1 | HW2 |
+| HDMI 2 / Apple TV | HW3 |
+| HDMI 3 / Xbox | HW4 |
+| HDMI 4 | HW5 |
+
+An earlier wrong assumption that HW3 meant HDMI 3 repeatedly switched to Apple TV. Do not repeat that. CEC child IDs are separate from these hardware IDs. Current port+1 switching is device-specific, not universal discovery.
+
+Each PC must pair independently through Wireless debugging. The **pairing port** and **connection port** differ. Connection ports can change after a TV restart. Do not reuse an old six-digit code or publish private addresses/ADB keys. Read connection data from local settings or the TV UI when on the home network.
+
+The TV’s route was inspected: it used the home router, not the Mac as its gateway. The TV had distinct Mac and Windows pairing entries. Windows successfully connected after the Mac capture host and Mac ADB server were fully stopped. That disproved a requirement for an active Mac SharpCapture relay in that test; it did not reproduce every physical Mac-off/network scenario.
+
+Live-TV tests require access to the TV’s LAN. Code and synthetic/packaging tests can proceed at work without that access. Do not enable public ADB access or expose the local interface to the Internet.
+
+## 5. Architecture and code map
+
+```text
+TV HDMI / composed screen
+  → TV's stock CaptureCmd.bin, copied unchanged into a unique temporary directory
+  → process-local libsharp_loop.so adapter
+  → normal non-secure synchronous vendor capture
+  → NV12 in a cached DMA buffer
+  → copy into TV c2.mtk.avc.encoder
+  → H.264 over that PC's paired ADB connection
+  → bundled host FFmpeg
+  → JPEG stream over loopback HTTP
+  → buffered browser canvas
+
+TV digital loopback
+  → AAudio, 48 kHz PCM16, 10 channels
+  → verified first stereo pair
+  → ADB → loopback HTTP → Web Audio
+```
+
+| File | Purpose / points to inspect |
+| --- | --- |
+| `app.py` | Main desktop host, interface server on 8766, pairing/start/stop/audio API, manager, recovery, ownership record, ADB lifecycle and Quit attempt. |
+| `capture_engine.py` | Separate capture worker on 18765; remote staging, native adapter, FFmpeg subprocesses, frame parsing and cleanup. Dynamically executed through runpy. |
+| `media_pipeline.py` | Host FFmpeg command; regenerates monotonically increasing timestamps without intentional frame duplication/drop. |
+| `viewer.html` | Setup, source selection, canvas queue/pacing, audio scheduling, status display and Quit button attempt. |
+| `native/native_loop.cpp` | 32-bit process-local capture adapter, cached heap selection, capture loop, encoder and timing logs. |
+| `native/audio_record.cpp` | Explicit digital-loopback capture and pre/post-start input-ID checks. |
+| `assets/` | Android binaries and base64 representations. These execute on the TV, not Windows/Mac. |
+| `tools/build.py` | PyInstaller packaging; Google platform-tools, imageio-ffmpeg, notices, smoke tests and helper copying. |
+| `tools/build-native.sh` | NDK builds and base64 refresh. |
+| `tools/restore_assets.py` | Reconstructs the supplied Android binaries from base64. |
+| `tools/Close SharpCapture.cmd` | Temporary Windows cleanup helper. Owner does not want this as the final shutdown UX. |
+| `tests/` | Address validation, CP1252 HTTP regression, lifecycle ordering and second-launch checks. |
+| `.github/workflows/build.yml` | Windows x64, Apple Silicon Mac and Intel Mac build jobs; artifacts only. |
+
+All host services should bind to loopback. The browser URL refers to the PC running the application. It should never rely on a web server on another PC.
+
+## 6. Capture discoveries worth preserving
+
+### Stock tool failure and stdin
+
+Stock CaptureCmd initially exited successfully without an image. The underlying problem was transferring an adbd socket descriptor from stdin through the vendor interface. Redirecting stdin from `/dev/null` fixed the normal screenshot path. No SELinux policy change was necessary.
+
+Non-secure stock capture parameters used:
+
+- `-m 0`: one-shot mode, repeated by the adapter.
+- `-S 0`: non-secure only.
+- Direct HDMI: `-E 0 -P <physical port> -p 2`.
+- Whole TV including OSD: `-p 10`, without the direct-source flags.
+- NV12: `-f 11`.
+- `-O width,height`: output size.
+- `-r`: documented capture-rate argument; explicit rates did not solve 60 fps in tests.
+
+### Continuous callbacks
+
+The stock continuous mode encountered a Binder transfer denial from shell to hal_capture_default. One recorded log had `avc: denied { transfer }` for that Binder transfer. Do not disable SELinux or attempt to disguise the caller to bypass it.
+
+The current adapter uses the normal synchronous interface instead. It hooks exported setCaptureInfo/captureOnce and the raw-plane write. `setCaptureInfo` must be reissued before every captureOnce; omitting it caused zero destination dimensions on the second call.
+
+Preserve the 32-bit C++ ABI and Binder status ownership semantics. The nontrivial status return object is important. Do not replace it with an assumed plain pointer signature.
+
+Copying the unmodified TV tool into the session directory permits the process-local library loading path. The proprietary tool is obtained from that TV per session, not distributed in the app or repository.
+
+### Cached buffer breakthrough
+
+Original CPU read/copy time at 720p was about 40 ms per frame. NEON alone did not materially fix it. The native adapter substitutes the normal cached `mtk_dip_gpu` heap for the process’s `mtk_dip_capture_uncached` allocation and performs DMA-BUF CPU read synchronization. Copy time fell to roughly 1 ms at 720p.
+
+The generic cached `mtk_system` heap was rejected in an earlier experiment. `mtk_disp_source` and `mtk_venc_in_1` were accepted in bounded tests, but the production choice was the visually checked DIP GPU heap. Do not swap heaps blindly or access protected memory.
+
+EGL did not advertise EGL_EXT_image_dma_buf_import. Some native-buffer extensions existed. A safe, legitimate zero-copy/native-buffer or asynchronous path remains research, not an implemented feature.
+
+## 7. Performance evidence and limits
+
+| Measurement | Result and scope |
+| --- | --- |
+| Raw 1080p captures with pixel output discarded | Approximately 30 fps; not end-to-end streaming. |
+| Initial uncached 720p live path | Approximately 14–15 fps. |
+| Initial uncached 1080p local H.264 | Approximately 9.4 fps. |
+| Synthetic cached 720p encoder input | 99.12 fps; generated images, not TV capture. |
+| Synthetic cached 1080p encoder input | 50.97 fps; not proof of 60 fps capture. |
+| Improved 720p direct HDMI / whole TV | Approximately 28–29 fps received. |
+| Later 1080p whole-TV live runs | Typically 24–29 fps; thousands of frames in some runs, not established interruption-free stability. |
+| Direct HDMI, isolated 1080p with 60 fps encoder request | 180 frames in 6.051 seconds, 29.749 fps. |
+| Whole TV, same isolated test | 180 frames in 6.042 seconds, 29.793 fps. |
+| Other capture points 9, 11 and 5 | Approximately 29.7 fps in isolated 1080p tests. |
+| Explicit stock capture rates 30, 60 and 119 | Each approximately 29.8 fps. |
+| Input source metadata at points 2 and 10 | 3840×2160 at 60 Hz; source rate only. |
+
+Representative isolated 1080p per-frame costs: capture about 25–26 ms; copy about 2 ms; input wait about 0.3–0.5 ms; encoder queue about 1.1–1.5 ms; drain about 1.7–2.2 ms. A 60 fps path needs about 16.67 ms per delivered frame, with adequate overlap if stages are pipelined. The existing synchronous capture stage already exceeds that budget.
+
+This establishes a limitation of the tested path, **not a proven universal hardware impossibility**. Simply setting SHARP_FPS to 60 did not produce 60 captures. Whole-TV throughput also fell when Android menus were used. This remains unresolved.
+
+The original MJPEG `<img>` preview averaged 29 fps but delivered bursts: 344 frames in a 12-second test, 29 gaps over 100 ms, maximum around 178 ms. The browser canvas queues roughly seven decoded frames and adjusts presentation pacing. It improved perceived smoothness, but increases latency and cannot manufacture missing unique frames.
+
+The interruption counter only measures an empty playback queue. It is not proof of frame uniqueness, perfect cadence, low latency or a healthy stream after an error. One stale-rate display bug was addressed in source, but verify actual behavior rather than trusting the label.
+
+## 8. Latest Windows failure evidence
+
+Windows runtime.log contained:
+
+```text
+SharpLoop configure encoder=0 ...
+SharpLoop start encoder=1100
+Output file does not contain any stream
+Error opening output file pipe:1.
+Error opening output files: Invalid argument
+```
+
+The NDK header identifies 1100 as AMEDIACODEC_ERROR_INSUFFICIENT_RESOURCE. Two abandoned TV CaptureCmd processes were directly observed after Windows Stop. During a slow run, timing showed capture about 60.8 ms per frame with copy about 0.75 ms — consistent with approximately 15 fps rather than a slow pixel copy on Windows.
+
+There was also a host FFmpeg mux/output failure. Do not assume every failure was resource exhaustion. The exact Windows binary must be tested with the current conversion command.
+
+Current `media_pipeline.py` uses:
+
+```text
+-vf setpts=N/30/TB -enc_time_base 1:30 -fps_mode passthrough
+```
+
+An attempted combination of output `-r 30` with passthrough was caught locally as contradictory and removed. Do not reintroduce it. The packaged media smoke test generates 12 H.264 frames and checks that conversion yields 12 JPEG frames. This verifies basic conversion, not prolonged live stability or 60 fps capability.
+
+The manager previously replaced the original failure with a generic three-retry connection message. Source now tries to preserve the original error and native diagnostics. Verify the error paths, including failures before any first frame appears.
+
+## 9. Shutdown attempts present in source — still need validation
+
+Implemented/attempted changes include:
+
+- Host assigns a unique remote capture session path and passes it to the worker.
+- Worker `/stop` accepts a session header for app-managed sessions.
+- Manager requests graceful worker stop before killing the process.
+- Fallback cleanup reads that exact session’s capture.pid and verifies `/proc/<pid>/exe` matches its copied executable before killing it.
+- Windows terminates the owned worker process tree with taskkill; do not globally kill arbitrary adb.exe processes from other tools.
+- A `capture-session.json` record is intended to clean up a previous owned session after a crash.
+- `/api/quit` stops capture and shuts down the HTTP server.
+- Host attempts to stop its private ADB server on exit.
+- A second launch should reopen an already running local interface rather than fail silently on port 8766.
+
+These changes did not establish the desired final close behavior. Windows terminate() uses TerminateProcess; Unix SIGTERM handlers/finally blocks cannot be assumed to run. Closing a Windows console or forcibly killing the app needs separate handling. Consider explicit console-close handling, owned-process supervision/job objects, and a bounded TV-side lease/heartbeat if required, without adding persistent TV configuration.
+
+Inspect these potential gaps rather than assuming they are solved:
+
+- Browser tab close currently is not complete host/capture shutdown.
+- ADB_USED tracking is set in Manager.adb, while pairing uses a separate direct subprocess path; quitting after pairing alone may miss private-server cleanup.
+- Cleanup command success does not necessarily prove encoder resources are already fully released; wait for the owned process to disappear before restarting where necessary.
+- Old releases have no new ownership record, so a new build cannot safely assume it owns every preexisting TV capture.
+- Reopening a newer build while an older host owns port 8766 can reopen the old interface, making upgrades look ineffective. Detect/version this deliberately.
+- Automatic recovery must not restart capture after Stop or while shutdown is underway.
+- Shared/global ADB servers must not be killed indiscriminately. Fix ownership instead.
+- An app-owned ADB executable can keep its installation folder locked even after the visible host closes.
+
+Three real-TV Start/Stop cycles on the Mac source host left zero capture processes after every Stop and delivered approximately 25.7–28.5 fps. Windows-targeted unit and packaged tests passed in CI before alpha.2. **Those results did not prove Windows console/tab close cleanup or validate the later local ADB socket correction.**
+
+## 10. Audio facts
+
+The successful source was AAudio digital loopback device 4, 48 kHz, PCM16, ten channels. Channels 0 and 1 carried stereo game audio; channels 2–9 were zero in the checked sample. Listening confirmed game sound while HomePods remained active.
+
+On this TV, device 2 was Built-In Mic, device 3 Echo Reference, and device 4 LoopBack In. The probe checks the selected device before and after starting and refuses a different device. Never silently fall back to a microphone. These numeric IDs are not universal.
+
+Android showed its input privacy indicator during testing, prompting concern about microphone capture. The unverified initial sample was deleted; a new short sample was recorded at an explicit request and identified as game audio. Do not interpret the green icon alone as proof of which source is captured.
+
+Earlier scrcpy playback/output and echo-reference tests returned digital zeros. Exact source/format dependence remains unresolved. An earlier speaker-route comparison was inconclusive because of the incorrect HDMI-ID mapping. The sound route was restored to eARC; successful capture did not require changing to TV speakers.
+
+Audio scheduling uses Web Audio with adjustable delay, initially 500 ms, and gain because source volume was low. Audio generally needs enabling again after source changes or recovery. Do not claim full A/V synchronization has been measured just because one menu sounded correctly timed.
+
+## 11. Color mismatch — new unresolved requirement
+
+The stream is reported as darker and much more saturated than the actual TV. No objective color validation has been done.
+
+Investigation candidates, not established diagnoses:
+
+- Full versus limited YUV range conversion at capture, H.264 encoding or JPEG conversion.
+- BT.601 versus BT.709 matrix selection for NV12/RGB conversion.
+- Missing or incorrect H.264 color-standard, color-range and transfer metadata. Earlier encoder format logs showed several color fields as zero/unspecified.
+- SDR versus HDR input and missing/wrong transfer or tone mapping. Verify actual input mode; do not assume it is HDR.
+- Capture point before versus after TV picture processing, gamut enhancement, dynamic contrast, local tone mapping or display-specific adjustments.
+- Browser/display color management and laptop/Windows display settings.
+
+Compare the same known test pattern/content, source mode and capture point. Inspect raw NV12 and decoded H.264 before JPEG/browser presentation to locate where the mismatch appears. Record range, matrix, primaries and transfer metadata at each stage. Do not hide the defect with arbitrary brightness/saturation filters or claim a faithful match based solely on screenshots of different displays.
+
+## 12. Packaging, tests and logs
+
+Runtime is standard-library Python, bundled with PyInstaller for desktop downloads. ADB comes from Google platform-tools; FFmpeg is bundled from imageio-ffmpeg. Android clients are built with NDK r29 for armv7a-linux-androideabi29. Native changes require rebuilding binaries and their base64 representations.
+
+Useful commands for a developer, not mandatory end-user setup:
+
+```sh
+python tools/restore_assets.py
+python -m unittest discover -s tests -v
+python app.py --http-self-test
+python app.py --media-self-test
+python tools/build.py
+```
+
+The last build script includes dependency self-test, real HTTP interface test, worker help/import check, synthetic H.264-to-JPEG test, and the local-only new ADB auto-start check. Build on the target OS/architecture; a Mac build is not a Windows build. GitHub Actions provides those target environments but cannot validate the TV on the home LAN.
+
+Windows state/log directory: `%LOCALAPPDATA%\SharpCapture\`.
+Mac: `~/Library/Application Support/SharpCapture/`.
+
+- `settings.json`: connection and playback settings; no pairing code.
+- `capture-session.json`: attempted ownership recovery record.
+- `capture.log`: worker startup and host-side exceptions.
+- `runtime.log`: FFmpeg and native diagnostics; usually more useful for stream failures.
+- `http://127.0.0.1:8766/api/status`: actual manager/worker state, frames, measured arrival rate, stopped/error/recovering fields. Do not trust stale UI FPS over this status.
+
+Use UTF-8 explicitly for interface/settings text. The first Windows release failed because viewer.html was read as CP1252; the HTTP regression simulates that default. Do not regress that fix.
+
+## 13. Suggested continuation order
+
+1. Establish which source/tag/binary is being tested. Apply and test the unshipped ADB local-socket correction if absent.
+2. Get one Windows stream working without any Mac SharpCapture/ADB host running. Verify the specific Windows error, not a generic connection summary.
+3. Fix lifecycle behavior end-to-end: repeated Stop/Start, browser reload, last tab close, console close, Quit, crashes, restart after crash, and folder deletion. Remove dependence on a separate quit file.
+4. Observe host/worker/FFmpeg/app-owned ADB and remote CaptureCmd counts. There should be one active session during capture and zero app-owned stream processes after shutdown. Do not count a stopped browser view as shutdown.
+5. Verify the color mismatch and fix the actual range/matrix/transfer stage responsible.
+6. Pursue the 1080p60 capture path with stage timing and frame-uniqueness evidence. Keep the current ~30 fps limitation explicit until solved.
+7. Measure frame pacing, long gaps, dropped/duplicated pictures and A/V timing under actual gameplay, whole-TV menus and source switches. No visible jitter/stutter is part of the goal, not just a configured number.
+8. Package only after these checks. Give the owner a single-extraction Windows download with an obvious EXE; keep alpha status until live validation warrants more.
+
+Do not burn paid Xbox cloud-game time to test silence or static frames. Use an installed game/menu with sound and motion, or synthetic tests when hardware access is unavailable.
+
+## 14. Boundaries and communication
+
+No root, firmware flashing, SELinux changes, secure capture, HDCP/DRM bypass, or broad process killing. All capture requests stay non-secure (`-S 0`). Do not redistribute proprietary vendor executables. Do not commit ADB private keys, pairing codes, LAN addresses, personal recordings or private diagnostic dumps.
+
+The owner is frustrated by repeated broken builds and excessive usage. Be brief, give meaningful updates, and do the work before saying a build is fixed. Do not send a new file based only on code inspection or synthetic smoke tests. Label exactly which checks passed and which real Windows/TV behavior remains unverified. Do not call a fix complete because it worked once before Stop/Start.
+
+The instruction for the turn that wrote this handoff was **documentation only**. No additional application fixes, builds, releases or TV operations were authorized in that turn.
