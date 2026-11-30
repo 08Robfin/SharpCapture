@@ -140,7 +140,7 @@ class Manager:
             if SESSION_FILE.exists():SESSION_FILE.unlink()
             self.capture_remote=None
         except Exception:pass
-    def start(self,config):
+    def start(self,config,recovery=False):
         with self.lock:
             if SHUTTING_DOWN.is_set():raise RuntimeError('SharpCapture is closing.')
             v={**self.settings,**{k:config[k] for k in self.settings if k in config}};endpoint(v['device'])
@@ -149,6 +149,18 @@ class Manager:
             if v['rate']!='30':raise ValueError('60 fps is not yet verified; use the stable 30 fps mode.')
             if not isinstance(v['switch_input'],bool):raise ValueError('Invalid input preference')
             if not FFMPEG:raise RuntimeError('FFmpeg is missing. Use the complete app download.')
+            if not recovery:
+                self.retries=0;self.last_retry=0;self.last_failure=''
+            try:
+                self._start(v)
+            except Exception as error:
+                # A rejected manual Start must not schedule background retries.
+                # Only recovery of an established stream keeps that intent.
+                self.stop(reset=not recovery)
+                self.error=str(error);self.last_failure=str(error)
+                raise
+    def _start(self,v):
+        with self.lock:
             self.stop(reset=False)
             if self.capture_remote:raise RuntimeError('The previous TV session could not be stopped. Check the TV connection and press Stop again.')
             self.settings=v;self.error='';self.wanted=True
@@ -161,32 +173,30 @@ class Manager:
                 self.previous_session=None
             # Dedicated private temporary directory; never modify the vendor executable.
             self.remote='/data/local/tmp/sharpcapture-audio-'+secrets.token_hex(6)
-            try:
-                self.adb('-s',v['device'],'shell',f'mkdir -p {self.remote}')
-                self.adb('-s',v['device'],'push',str(ROOT/'assets'/'sharp_audio'),self.remote+'/sharp_audio')
-                self.adb('-s',v['device'],'shell',f'chmod 700 {self.remote}/sharp_audio')
-                if v['source']!='tv' and v['switch_input']:
-                    hw=int(v['source'])+1
-                    self.adb('-s',v['device'],'shell','am','start','-a','android.intent.action.VIEW','-d',f'content://android.media.tv/passthrough/com.mediatek.tis%2F.HdmiInputService%2FHW{hw}','-n','com.google.android.tv.inputplayer/.player.PassthroughPlayerActivity')
-                width,height={'360':(640,360),'720':(1280,720),'1080':(1920,1080)}[v['quality']]
-                self.capture_remote='/data/local/tmp/sharpcapture-'+secrets.token_hex(6)
-                SESSION_FILE.write_text(json.dumps({'device':v['device'],'path':self.capture_remote}),encoding='utf-8')
-                args=['--capture-worker','--session',self.capture_remote,'--device',v['device'],'--source','tv' if v['source']=='tv' else 'hdmi','--hdmi',v['source'] if v['source']!='tv' else '3','--width',str(width),'--height',str(height),'--fps',v['rate'],'--port','18765','--duration','0']
-                command=[sys.executable]+([] if getattr(sys,'frozen',False) else [str(ROOT/'app.py')])+args
-                self.log=(DATA/'capture.log').open('ab',buffering=0)
-                self.proc=subprocess.Popen(command,stdout=self.log,stderr=self.log,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
-                for _ in range(40):
-                    if self.proc.poll() is not None:raise RuntimeError('Capture could not start. See the capture log in '+str(DATA))
-                    try:
-                        with LOCAL_HTTP.open('http://127.0.0.1:18765/status',timeout=.3) as r:
-                            state=json.load(r)
-                        if state.get('error'):raise RuntimeError(state['error'])
-                        if state.get('frames',0)>0:break
-                    except (OSError,TimeoutError):pass
-                    time.sleep(.25)
-                else:raise RuntimeError('No TV picture arrived. Check that the TV is on and a supported unprotected source is visible.')
-                CONFIG.write_text(json.dumps(v,indent=2),encoding="utf-8")
-            except Exception:self.stop(reset=False);raise
+            self.adb('-s',v['device'],'shell',f'mkdir -p {self.remote}')
+            self.adb('-s',v['device'],'push',str(ROOT/'assets'/'sharp_audio'),self.remote+'/sharp_audio')
+            self.adb('-s',v['device'],'shell',f'chmod 700 {self.remote}/sharp_audio')
+            if v['source']!='tv' and v['switch_input']:
+                hw=int(v['source'])+1
+                self.adb('-s',v['device'],'shell','am','start','-a','android.intent.action.VIEW','-d',f'content://android.media.tv/passthrough/com.mediatek.tis%2F.HdmiInputService%2FHW{hw}','-n','com.google.android.tv.inputplayer/.player.PassthroughPlayerActivity')
+            width,height={'360':(640,360),'720':(1280,720),'1080':(1920,1080)}[v['quality']]
+            self.capture_remote='/data/local/tmp/sharpcapture-'+secrets.token_hex(6)
+            SESSION_FILE.write_text(json.dumps({'device':v['device'],'path':self.capture_remote}),encoding='utf-8')
+            args=['--capture-worker','--session',self.capture_remote,'--device',v['device'],'--source','tv' if v['source']=='tv' else 'hdmi','--hdmi',v['source'] if v['source']!='tv' else '3','--width',str(width),'--height',str(height),'--fps',v['rate'],'--port','18765','--duration','0']
+            command=[sys.executable]+([] if getattr(sys,'frozen',False) else [str(ROOT/'app.py')])+args
+            self.log=(DATA/'capture.log').open('ab',buffering=0)
+            self.proc=subprocess.Popen(command,stdout=self.log,stderr=self.log,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+            for _ in range(40):
+                if self.proc.poll() is not None:raise RuntimeError('Capture could not start. See the capture log in '+str(DATA))
+                try:
+                    with LOCAL_HTTP.open('http://127.0.0.1:18765/status',timeout=.3) as r:
+                        state=json.load(r)
+                    if state.get('error'):raise RuntimeError(state['error'])
+                    if state.get('frames',0)>0:break
+                except (OSError,TimeoutError):pass
+                time.sleep(.25)
+            else:raise RuntimeError('No TV picture arrived. Check that the TV is on and a supported unprotected source is visible.')
+            CONFIG.write_text(json.dumps(v,indent=2),encoding="utf-8")
     def status(self):
         s={'app':'SharpCapture','version':VERSION,'frames':0,'fps':0,'stopped':True,'error':self.error,'settings':self.settings,'recovering':self.recovering,'dependencies':{'adb':bool(ADB),'ffmpeg':bool(FFMPEG)}}
         if self.proc and self.proc.poll() is None:
@@ -219,7 +229,7 @@ def watch_capture():
         try:
             if not M.wanted:continue
             M.recovering=True;M.last_retry=time.monotonic();M.retries+=1
-            M.start({})
+            M.start({},recovery=True)
         except Exception as e:M.error=str(e)
         finally:M.recovering=False;M.lock.release()
 threading.Thread(target=watch_capture,daemon=True).start()

@@ -427,3 +427,22 @@ source filtering, timeouts and the actual refused-port error. Positive discovery
 with a real currently advertising ADB service is still unverified. These source
 changes are a development preview, not a newly verified TV capture release;
 alpha.3 remains the published Windows download.
+
+## 2026-11-30 failed-start recovery guard
+
+Reviewed current main and the latest successful build runs. Alpha.3 remains
+the latest Windows release; the later direct mDNS discovery commit is source
+and CI-artifact only. The owner reports Wireless debugging may simply have
+been off and is retrying alpha.3 with it enabled. That is not yet confirmation
+of a successful connection or capture. Do not interfere with that live test.
+
+Fixed a separate host lifecycle bug: a failed explicit Start previously left
+`wanted=True`, allowing the watchdog to repeat failed connection/filesystem
+setup. Explicit Start now cleans up and stays stopped on startup failure,
+preserving its diagnosis. A new explicit Start resets the recovery budget;
+automatic recovery retains its existing bounded budget. Invalid configuration
+is rejected before stopping a currently running stream.
+
+Validation: 26 unit/HTTP tests passed on Windows, including five new startup
+regressions. No app, capture or recording was launched on this PC. This change
+has not passed a packaged live TV test and is not a new release.
