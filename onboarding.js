@@ -29,11 +29,12 @@ async function findSetupTV(){
   const hint=document.querySelector('#setupFindMessage');
   hint.textContent='Looking for your TV…';
   try{
-    const result=await api('discover');
-    const pairedHost=document.querySelector('#setupPairAddress').value.trim().split(':')[0];
+    const enteredAddress=document.querySelector('#setupDevice').value.trim();
+    const result=await api('discover',{device:enteredAddress||document.querySelector('#device').value.trim()});
+    const pairedHost=(enteredAddress||document.querySelector('#setupPairAddress').value.trim()||document.querySelector('#device').value.trim()).split(':')[0];
     const matches=result.devices.filter(address=>!pairedHost||address.split(':')[0]===pairedHost);
     if(matches.length===1){document.querySelector('#setupDevice').value=matches[0];hint.textContent='Found an address. Select Connect to TV to verify it.';}
-    else hint.textContent=matches.length?'More than one device was found. Enter the address shown on your TV.':'No TV was found automatically. Enter the address on the main Wireless debugging page. Discovery may not work through a VPN.';
+    else hint.textContent=matches.length?'More than one device was found. Enter the address shown on your TV.':'No wireless-debugging address was found. Check that Wireless debugging is on, then use the address on its main page. An existing pairing does not guarantee that the old connection port still works.';
   }catch(e){hint.textContent=e.message;}
 }
 document.querySelector('#setupFind').onclick=findSetupTV;

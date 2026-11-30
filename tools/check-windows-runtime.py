@@ -1,10 +1,12 @@
 """Windows-only packaged lifetime regression; run after tools/build.py.
 Uses loopback only; no TV required.
 """
-import ctypes,json,os,pathlib,re,socket,subprocess,sys,time,urllib.request,urllib.error
+import ast,ctypes,json,os,pathlib,re,socket,subprocess,sys,time,urllib.request,urllib.error
 from ctypes import wintypes as w
 root=pathlib.Path(__file__).resolve().parents[1]
 exe=root/'dist/SharpCapture/SharpCapture.exe'
+source=ast.parse((root/'app.py').read_text(encoding='utf-8'))
+version=next(ast.literal_eval(node.value) for node in source.body if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=='VERSION' for target in node.targets))
 env={**os.environ,'LOCALAPPDATA':str(root/'build/windows-runtime-state'),
      'BROWSER':'"'+sys.executable+'" -c pass %s'}
 http=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -42,7 +44,7 @@ for action in ['X','Exit','Quit','forced exit','last tab']:
   with http.open('http://127.0.0.1:8766/') as response:
    token=re.search("const TOKEN='([^']+)'",response.read().decode()).group(1)
   with http.open('http://127.0.0.1:8766/api/status') as response:
-   assert json.load(response)['version']=='0.1.0-alpha.3'
+   assert json.load(response)['version']==version
   try:post('pair',{'address':'127.0.0.1:1','code':'000000'})
   except urllib.error.HTTPError as e:assert e.code==400
   assert available(15037),'ADB ownership was not exercised'

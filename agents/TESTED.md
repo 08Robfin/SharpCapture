@@ -106,3 +106,32 @@ achieve 60 fps. No prototype or copied proprietary vendor binaries is included
 in the repository or release. Main interface remains limited to 30 fps.
 
 Final window refinement: native themed controls with Segoe UI, automatic browser opening and an Open web interface button. The titlebar X remains the standard Windows control. Later reboot attempts were followed by loss of TV network connectivity; a confirmed successful boot has not been observed. Owner-provided MAC was used for unicast and directed-broadcast Wake-on-LAN, without a service response. No MAC address is retained in this repository.
+
+
+## 2026-11-30 network recovery and connection discovery
+
+The Sharp returned to the network and Cast reported a fresh boot uptime. The
+owner saw it in the router, not its physical screen. The exact action causing
+recovery is unknown. The paired Home Assistant Android TV Remote entry for the
+Sharp is enabled and responsive; launching the settings package did not produce
+a confirmed foreground-app change. No blind menu navigation was performed.
+No camera can view the TV. Wireless ADB is not advertising, its previous port is
+closed, and all four open ephemeral endpoints failed ADB handshakes. A direct
+mDNS query from the home LAN received the Sharp Cast reply while the equivalent
+ADB-connect query timed out. No post-reboot capture or filesystem health probe
+has run because ADB has not reconnected. Capture remains stopped.
+
+Development source now sends a bounded unicast mDNS query to the entered IPv4
+TV when Find TV automatically runs. It accepts only live ADB TLS connection SRV
+records from that TV, never pairing or Cast records. This helps discover changed
+ports across VPNs without scanning. Refused-port and handshake-timeout errors
+now explain checking the current connection port instead of suggesting another
+pairing. Local ADB-daemon errors retain their own diagnosis. Existing-PC pairing
+and the current TV connection port remain distinct requirements.
+
+Validation: 21 unit/HTTP regressions, HTTP self-test, JavaScript syntax and diff
+checks passed. Tests cover compressed/malformed DNS, pairing/Cast exclusion,
+source filtering, timeouts and the actual refused-port error. Positive discovery
+with a real currently advertising ADB service is still unverified. These source
+changes are a development preview, not a newly verified TV capture release;
+alpha.3 remains the published Windows download.

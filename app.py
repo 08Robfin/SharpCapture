@@ -2,6 +2,7 @@
 """SharpCapture desktop host. Standard library only; bundled with PyInstaller."""
 import argparse,array,atexit,errno,http.server,ipaddress,json,os,pathlib,re,runpy,secrets,shutil,subprocess,sys,threading,time,urllib.parse,urllib.request,webbrowser
 from desktop_lifecycle import ViewerLeases,own_windows_children,session_cleanup_command,audio_cleanup_command
+from adb_discovery import discover_at
 ROOT=pathlib.Path(getattr(sys,'_MEIPASS',pathlib.Path(__file__).resolve().parent))
 if '--capture-worker' in sys.argv:
     sys.argv=[str(ROOT/'capture_engine.py')]+sys.argv[sys.argv.index('--capture-worker')+1:]
@@ -16,7 +17,7 @@ DATA=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()/'Library'/'A
 DATA.mkdir(parents=True,exist_ok=True)
 os.environ['SHARPCAPTURE_LOG_DIR']=str(DATA)
 CONFIG=DATA/'settings.json';TOKEN=secrets.token_urlsafe(24)
-VERSION='0.1.0-alpha.3'
+VERSION='0.1.0-dev.20261130.1'
 # Each app uses its own local ADB server, never a remote/shared host.
 os.environ['ADB_SERVER_SOCKET']='tcp:15037'
 ADB_USED=False
@@ -71,18 +72,32 @@ class Manager:
         r=subprocess.run([ADB,*args],stdin=subprocess.DEVNULL,capture_output=True,text=True,encoding="utf-8",errors="replace",timeout=timeout,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
         if r.returncode:raise RuntimeError((r.stderr or r.stdout or 'ADB failed').strip()[-1200:])
         return r.stdout.strip()
-    def discover(self):
+    def discover(self,address=None):
         devices=self.adb('devices')
         try:mdns=self.adb('mdns','services',timeout=5)
         except Exception:mdns=''
-        return discovered_endpoints(devices,mdns)
+        found=discovered_endpoints(devices,mdns)
+        target=address or self.settings.get('device','')
+        if target:
+            for device in discover_at(target):
+                if device not in found:found.append(device)
+        return found
     def connect(self,address,save=True):
         with self.lock:
             address=endpoint(address)
             if self.proc and self.proc.poll() is None and address!=self.settings['device']:
                 raise ValueError('Stop capture before connecting to another TV.')
-            result=self.adb('connect',address)
-            if 'connected' not in result.lower():raise RuntimeError(result)
+            try:
+                result=self.adb('connect',address)
+                if not result.lower().startswith(('connected to ','already connected to ')):
+                    raise RuntimeError(result)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError('This port did not answer as ADB. Use the connection address on the TV’s main Wireless debugging page.') from None
+            except RuntimeError as error:
+                detail=str(error).lower()
+                if 'daemon' not in detail and any(word in detail for word in ('10061','refused','avsl','verweigert')):
+                    raise RuntimeError('The TV refused this connection port. It may have changed after restart, or Wireless debugging is off. Try Find TV automatically or use the TV’s current Wireless debugging address. This error does not require pairing again.') from None
+                raise
             if self.adb('-s',address,'get-state')!='device':
                 raise RuntimeError('The TV has not authorized this computer. Pair it using a fresh code.')
             if save:
@@ -266,7 +281,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if size>4096:raise ValueError('Request too large')
             body=json.loads(self.rfile.read(size) or b'{}')
             if self.path=='/api/start':M.start(body);self.respond(M.status())
-            elif self.path=='/api/discover':self.respond({'devices':M.discover()})
+            elif self.path=='/api/discover':self.respond({'devices':M.discover(body.get('device'))})
             elif self.path=='/api/connect':self.respond({'device':M.connect(body.get('device'))})
             elif self.path=='/api/stop':M.stop();self.respond(M.status())
             elif self.path=='/api/quit':
