@@ -3,9 +3,10 @@
 Requires Python 3, adb, ffmpeg and the adjacent libsharp_loop.so.
 No APK, root, or TV setting changes. Tested on Sharp MT5896 Android 14.
 """
-from media_pipeline import preview_command
-from desktop_lifecycle import session_cleanup_command,own_windows_children
+from media_pipeline import preview_command,adb_stream_args
+from desktop_lifecycle import session_cleanup_command,own_windows_children,CaptureChildren
 import argparse, re, collections, http.server, json, os, pathlib, shutil, signal, subprocess, threading, time, uuid
+CHILD_FLAGS=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--session',help='Unique session path owned by the desktop host')
 p.add_argument('--fps',type=int,choices=[30,60],default=30)
@@ -15,7 +16,7 @@ p.add_argument('--device',required=True); p.add_argument('--hdmi',type=int,choic
 p.add_argument('--width',type=int,default=1280); p.add_argument('--height',type=int,default=720)
 p.add_argument('--port',type=int,default=8765); p.add_argument('--bind',default='127.0.0.1')
 p.add_argument('--mode',choices=['native','snapshot'],default='native')
-p.add_argument('--transport',choices=['shell-v2','exec-out'],default='shell-v2',help='Binary non-PTY shell transport; exec-out is retained for comparison')
+p.add_argument('--transport',choices=['shell-v2','exec-out'],help='Default: byte-preserving exec-out on Windows, non-PTY shell-v2 elsewhere')
 p.add_argument('--duration',type=int,default=600,help='Stop after this many seconds; 0 means unlimited')
 a=p.parse_args()
 if a.width<176 or a.height<144 or a.width>1920 or a.height>1080 or a.width%2 or a.height%2: p.error('Use even dimensions between 176x144 and 1920x1080')
@@ -26,8 +27,8 @@ remote=a.session or '/data/local/tmp/sharpcapture-'+uuid.uuid4().hex[:12]
 framebytes=a.width*a.height*3//2
 source_args='-p 10' if a.source=='tv' else f'-E 0 -P {a.hdmi} -p 2'
 point=10 if a.source=='tv' else 0
-cv=threading.Condition(); stop=threading.Event(); latest=b''; count=0; arrivals=collections.deque(maxlen=60); error=''; started=time.monotonic(); procs=[]; remote_stopped=False
-stop_lock=threading.Lock()
+children=CaptureChildren()
+cv=threading.Condition(); stop=children.stopped; latest=b''; count=0; arrivals=collections.deque(maxlen=60); error=''; started=time.monotonic(); remote_stopped=False
 def status():
     with cv:
         fps=(len(arrivals)-1)/(arrivals[-1]-arrivals[0]) if len(arrivals)>1 else 0
@@ -37,22 +38,19 @@ def cleanup_remote():
     global remote_stopped
     cmd=session_cleanup_command(remote)
     try:
-        result=subprocess.run([adb,'-s',a.device,'shell',cmd],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        result=subprocess.run([adb,'-s',a.device,'shell',cmd],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=CHILD_FLAGS)
         remote_stopped=result.returncode==0
     except Exception:pass
 
 def stop_capture():
-    with stop_lock:
-        if stop.is_set(): return
-        stop.set()
-        # Unblock the media pipes before waiting for the TV. The native
-        # adapter handles EPIPE and SIGTERM by closing its own HAL handle.
-        for proc in procs:
-            if proc.poll() is None: proc.terminate()
-        cleanup_remote()
-        with cv: cv.notify_all()
+    # Child creation and termination share one lock. No child can be added
+    # after this cleanup begins, even if Stop arrives during startup.
+    if not children.terminate():return
+    cleanup_remote()
+    with cv: cv.notify_all()
 def capture():
     global latest,count,error
+    if stop.is_set():return
     # stdin must be /dev/null: otherwise fd 0 is an adbd socket rejected by the vendor HAL.
     # Each command overwrites one raw frame; only a complete, size-checked frame is transmitted.
     cmd=(f'd={remote}; mkdir "$d" || exit 1; trap \'rm -rf "$d"\' EXIT HUP INT TERM; '
@@ -65,8 +63,10 @@ def capture():
         if not lib.exists():
             error='Missing libsharp_loop.so next to sharp_preview.py';stop_capture();return
         try:
-            subprocess.run([adb,'-s',a.device,'shell',f'mkdir -p {remote}'],check=True,timeout=10)
-            subprocess.run([adb,'-s',a.device,'push',str(lib),remote+'/libsharp_loop.so'],check=True,timeout=10,stdout=subprocess.DEVNULL)
+            subprocess.run([adb,'-s',a.device,'shell',f'mkdir -p {remote}'],check=True,timeout=10,creationflags=CHILD_FLAGS)
+            if stop.is_set():return
+            subprocess.run([adb,'-s',a.device,'push',str(lib),remote+'/libsharp_loop.so'],check=True,timeout=10,stdout=subprocess.DEVNULL,creationflags=CHILD_FLAGS)
+            if stop.is_set():return
         except Exception as e:
             error=str(e);stop_capture();return
         cmd=(f'd={remote}; '
@@ -82,11 +82,12 @@ def capture():
             log.write(('\n--- Session '+remote+' ---\n').encode())
             session_log_offset=log.tell()
             input_args=['-flags','low_delay','-probesize','32','-analyzeduration','0','-f','h264'] if a.mode=='native' else ['-f','rawvideo','-pixel_format','nv12','-video_size',f'{a.width}x{a.height}','-framerate','4']
-            enc=subprocess.Popen(preview_command(ffmpeg,input_args),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log)
-            procs.append(enc)
-            transport=['shell','-T'] if a.transport=='shell-v2' else ['exec-out']
-            cap=subprocess.Popen([adb,'-s',a.device,*transport,cmd],stdin=subprocess.DEVNULL,stdout=enc.stdin,stderr=log)
-            procs.append(cap); enc.stdin.close()
+            enc=children.start(preview_command(ffmpeg,input_args),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,creationflags=CHILD_FLAGS)
+            if enc is None:return
+            transport=adb_stream_args(a.transport)
+            cap=children.start([adb,'-s',a.device,*transport,cmd],stdin=subprocess.DEVNULL,stdout=enc.stdin,stderr=log,creationflags=CHILD_FLAGS)
+            enc.stdin.close()
+            if cap is None:return
             buf=b''
             while not stop.is_set():
                 chunk=os.read(enc.stdout.fileno(),65536)
@@ -103,8 +104,9 @@ def capture():
     except Exception as e: error=str(e)
     finally:
         stop_capture()
+        children.reap()
         try:
-            diagnostic=subprocess.run([adb,'-s',a.device,'shell',f'cat {remote}/native.log'],capture_output=True,timeout=5)
+            diagnostic=subprocess.run([adb,'-s',a.device,'shell',f'cat {remote}/native.log'],capture_output=True,timeout=5,creationflags=CHILD_FLAGS)
             with logpath.open('ab') as saved: saved.write(diagnostic.stdout)
         except Exception:pass
         if error:
@@ -119,7 +121,7 @@ def capture():
             except Exception:pass
         # Delete only this session's randomly named scratch directory.
         try:
-            if remote_stopped:subprocess.run([adb,'-s',a.device,'shell',f'rm -rf {remote}'],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if remote_stopped:subprocess.run([adb,'-s',a.device,'shell',f'rm -rf {remote}'],timeout=5,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=CHILD_FLAGS)
         except Exception: pass
 HTML='''<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sharp HDMI preview</title><style>body{margin:0;background:#101114;color:#eee;font:15px system-ui}header{display:flex;align-items:center;gap:16px;padding:14px 24px}h1{font-size:18px;margin:0}button{background:#30343e;color:white;border:0;border-radius:7px;padding:8px 14px;cursor:pointer}#screen{display:block;width:100%;height:calc(100vh - 62px);object-fit:contain}small{color:#aab0bd}#state{margin-left:auto}</style><header><h1>Sharp · HDMI preview</h1><small>Experimental · video only</small><span id="state">Connecting…</span><button onclick="document.querySelector('#screen').requestFullscreen()">Full screen</button><button onclick="fetch('/stop',{method:'POST'})">Stop</button></header><img id="screen" src="/stream.mjpg"><script>setInterval(async()=>{let s=await(await fetch('/status')).json();document.querySelector('#state').textContent=s.error||(s.stopped?'Stopped':`${s.source==='tv'?'TV screen':'HDMI '+s.hdmi} · ${s.width} × ${s.height} · ${s.fps} fps`)+(s.age>2?' · Waiting for a frame':'')},1000)</script></html>'''
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -143,12 +145,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             continue
                         previous=count;data=latest
                     self.wfile.write(b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '+str(len(data)).encode()+b'\r\n\r\n'+data+b'\r\n');self.wfile.flush()
-            except (BrokenPipeError,ConnectionResetError): pass
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
             return
         else: self.send_error(404);return
         self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.end_headers()
         try: self.wfile.write(data)
-        except (BrokenPipeError,ConnectionResetError): pass
+        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
     def do_POST(self):
         # Local browser stop only; prevent cross-origin pages from triggering it.
         if self.path!='/stop': self.send_error(404);return

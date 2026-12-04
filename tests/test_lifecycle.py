@@ -4,7 +4,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 import app
 class LifecycleTests(unittest.TestCase):
     def manager(self):
-        m=app.Manager.__new__(app.Manager);m.lock=threading.RLock();m.wanted=True;m.audio=None;m.proc=Mock(pid=42);m.proc.poll.return_value=None;m.capture_remote='/data/local/tmp/sharpcapture-012345abcdef';m.settings={'device':'tv.local:5555'};m.log=None;m.remote=None;m.adb=Mock(return_value='');return m
+        m=app.Manager.__new__(app.Manager);m.lock=threading.RLock();m.cancel_start=threading.Event();m.wanted=True;m.audio=None;m.proc=Mock(pid=42);m.proc.poll.return_value=None;m.capture_remote='/data/local/tmp/sharpcapture-012345abcdef';m.settings={'device':'tv.local:5555'};m.log=None;m.remote=None;m.adb=Mock(return_value='');return m
     def test_stop_cleans_tv_before_terminating_worker(self):
         m=self.manager();events=[]
         class Response:

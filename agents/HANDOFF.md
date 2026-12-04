@@ -427,3 +427,120 @@ source filtering, timeouts and the actual refused-port error. Positive discovery
 with a real currently advertising ADB service is still unverified. These source
 changes are a development preview, not a newly verified TV capture release;
 alpha.3 remains the published Windows download.
+
+## 2026-11-30 failed-start recovery guard
+
+Reviewed current main and the latest successful build runs. Alpha.3 remains
+the latest Windows release; the later direct mDNS discovery commit is source
+and CI-artifact only. The owner reports Wireless debugging may simply have
+been off and is retrying alpha.3 with it enabled. That is not yet confirmation
+of a successful connection or capture. Do not interfere with that live test.
+
+Fixed a separate host lifecycle bug: a failed explicit Start previously left
+`wanted=True`, allowing the watchdog to repeat failed connection/filesystem
+setup. Explicit Start now cleans up and stays stopped on startup failure,
+preserving its diagnosis. A new explicit Start resets the recovery budget;
+automatic recovery retains its existing bounded budget. Invalid configuration
+is rejected before stopping a currently running stream.
+
+Validation: 26 unit/HTTP tests passed on Windows, including five new startup
+regressions. No app, capture or recording was launched on this PC. This change
+has not passed a packaged live TV test and is not a new release.
+
+## 2026-11-30 Windows green corruption and console windows
+
+The owner re-enabled Wireless debugging and connected successfully with alpha.3.
+Their screenshot shows about 28 fps but a heavily corrupted green preview, plus
+two blank Windows terminal windows after Start. Current local runtime logs also
+contain H.264 slice/decode errors. Successful frame counting is not image health.
+
+A read-only probe over the existing authorized connection reproduced byte
+corruption: remote printf emitted bytes 0 through 255; Windows `adb shell -T`
+returned 257 bytes, replacing LF with CRLF, while `adb exec-out` returned all 256
+unchanged. This is a confirmed transport defect, not evidence of a bad raw NV12
+layout. No capture or recording was started for the probe. Both raw audio and
+H.264 must use exec-out on Windows. Other platforms retain shell-v2. The shared
+selection is in media_pipeline.adb_stream_args; tools/check-adb-transport.py
+repeats the exact-byte live check without TV file writes or capture.
+
+The capture worker also lacked CREATE_NO_WINDOW on its ADB/FFmpeg children.
+Applied it to setup, streaming, diagnostics and cleanup calls, and handled
+ConnectionAbortedError as a normal disconnected preview client.
+
+Validation: 29 unit/HTTP tests and JavaScript syntax/diff checks passed. The fixed
+production transport passed the live 256-byte probe on Windows. Full packaged
+picture/audio and hidden-console validation remain outstanding; do not call
+this a verified capture release.
+
+Additional validation for code commit b70a6e3: 3,634 bytes of synthetic H.264
+were emitted by TV printf and returned unchanged through the selected Windows
+transport; the production FFmpeg conversion decoded all 12 test frames without
+errors. Everything stayed in memory; no capture, recording or TV file writes.
+Windows Actions job in run 46447978598 passed unit tests, packaged dependency/
+HTTP/worker/media/ADB smoke tests, native-window shutdown regression and ZIP
+upload. The downloaded ZIP passed integrity checks and its capture_engine.py
+exactly matched tested source. This is a development artifact on PR #1, not a
+published release. The owner still needs to verify the real picture, audio,
+absence of child console windows and Stop/Start with that artifact.
+
+## 2026-11-30 cancellation and worker identity follow-up
+
+Owner is available in chat but away from the TV, and requested continued work.
+Keep the earlier restriction against starting capture/recording on this PC.
+
+Stop now signals startup cancellation before waiting on the manager lock.
+Startup checks that signal after connection/setup operations and before/after
+worker startup, so a pending Stop cannot be overwritten by a late wanted=True.
+The worker serializes media-child creation and termination with CaptureChildren;
+once Stop begins, no new FFmpeg/ADB media child can be added. Exited children
+are reaped, with a bounded forced-exit fallback. Worker startup checks stop
+between remote staging operations.
+
+Startup and status also require the worker's unique session ID to match the
+manager's current session. A stale worker on the preview port cannot report a
+successful new start or supply healthy frame counters for another session.
+
+Validation: 35 unit/HTTP tests passed on Windows. New tests exercise actual
+thread interleavings during blocked connection, TV mkdir and child creation,
+plus rejection of a foreign worker during startup/status. All subprocess and
+TV operations in these regressions are mocked; no capture was started.
+Development version is 0.1.0-dev.20261130.3. Packaged validation is next;
+live picture/audio and 60 fps remain unverified.
+
+Updated Windows Actions job in run 46449268530 passed all packaging, smoke,
+HTTP, dependency, worker/media/ADB and native shutdown checks at code commit
+2db5db4. Its downloaded development ZIP passed archive integrity and its worker
+source matched the tested checkout exactly. This supersedes the earlier
+b70a6e3 development artifact. No release/tag was published and no local app,
+capture or recording was started. Live picture/audio validation remains open.
+
+## 2026-11-30 live follow-up: source-dependent corruption
+
+The owner confirmed dev3 still showed a badly corrupted picture, then explicitly
+authorized short controlled capture diagnostics on this PC. Run one session at
+a time and verify cleanup; do not change TV inputs or settings for these tests.
+The owner controls the input and later provided an unprotected Xbox screen.
+
+Stock NV12 and the normal adapter initially returned corrupt pixels before
+encoding. RGB produced clean settings-menu pictures, so an RGB conversion
+experiment was compiled with the official NDK and the TV's existing libyuv.
+However, the owner was changing between the Apple TV and other screens during
+those comparisons. On the subsequent Xbox test BOTH NV12 and RGB produced clean
+pictures. The earlier inference that RGB fixed the problem was not established.
+RGB code/default and its temporary native build workflow are reverted from the
+final implementation. Do not add a slower RGB path as a purported protection fix.
+
+The Apple TV/HDMI 2 corruption is source-dependent and consistent with content
+protection, but actual HDCP state was not read or proven. No secure capture,
+policy change or protection bypass was attempted. A healthy frame counter does
+not establish a valid image. Apple TV remains unresolved; preserve this limit.
+
+Exact Windows dev3 artifact (2db5db4) was compared against the installed EXE,
+worker and native library byte-for-byte, then tested on the owner's unprotected
+Xbox dashboard. Three bounded whole-TV Start/Stop cycles passed: 720p received
+28.61 fps at 120 frames; 1080p received 25.69 fps at 121 frames; 720p received
+28.18 fps at 122 frames. Snapshots from all three cycles were visually clean.
+Each running session had one capture process; every Stop left zero. Quit closed
+host, worker and private ADB ports. These short dashboard runs do not establish
+gameplay cadence, long-term stability, frame uniqueness, HDR fidelity or audio.
+Capture is stopped. Private screenshots/logs stayed local and are not committed.

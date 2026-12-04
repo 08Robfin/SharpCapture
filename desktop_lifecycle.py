@@ -1,8 +1,40 @@
 """Browser leases and Windows process ownership for the desktop host."""
 import os
 import re
+import subprocess
 import threading
 import time
+
+
+class CaptureChildren:
+    """Serialize Stop with child creation so cleanup cannot miss a late child."""
+    def __init__(self):
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.processes = []
+
+    def start(self, command, **options):
+        with self.lock:
+            if self.stopped.is_set():return None
+            child = subprocess.Popen(command, **options)
+            self.processes.append(child)
+            return child
+
+    def terminate(self):
+        with self.lock:
+            if self.stopped.is_set():return False
+            self.stopped.set()
+            for child in self.processes:
+                if child.poll() is None:
+                    try:child.terminate()
+                    except ProcessLookupError:pass
+            return True
+
+    def reap(self):
+        for child in self.processes:
+            try:child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill();child.wait(timeout=2)
 
 
 def session_cleanup_command(path):
